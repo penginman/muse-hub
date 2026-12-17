@@ -26,6 +26,8 @@ def reset_side_chat(db: Session, channel_id: int, agent_id: int) -> dict:
     if previous:
         session_activity.session_op(agent, "archive", previous)
     member.meta_session_id = None
+    member.prompt_session_id = None
+    member.prompt_context_hash = None
     db.commit()
     return {
         "channel_id": channel_id,

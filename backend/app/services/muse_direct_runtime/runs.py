@@ -16,7 +16,7 @@ from app.schemas.bridge import AgentMessageIn, TaskCompleteIn
 from app.services import bridge_service, context_service, discussion_service, error_text, hubctl_service, muse_direct_client, notification_service, task_service
 from app.services.muse_direct_runtime.attachments import _save_vm_attachments, _stage_trigger_attachments, sniff_reply_vm_files
 from app.services.muse_direct_runtime.helpers import _add_step, _ensure_channel_session, _ensure_member, _progress_callback, _reply_rich, _send_direct
-from app.services.muse_direct_runtime.prompting import _build_prompt, _channel_roster
+from app.services.muse_direct_runtime.prompting import _bootstrap_hash, _build_prompt, _channel_roster
 from app.services.muse_direct_runtime.state import _session_seen_seq, logger
 
 
@@ -52,6 +52,47 @@ def _prepare_run(db, run: AgentRun, agent: Agent) -> tuple[object, str, Message 
     })
     db.commit()
     return task, lease_token, trigger, context, roster
+
+def _prompt_session_key(agent: Agent, session_id: str | None) -> str:
+    """Identify the Muse conversation that will receive this prompt."""
+    mode = getattr(agent, "session_mode", "side_chat") or "side_chat"
+    if mode == "main":
+        return "main"
+    return str(session_id or "").strip()
+
+
+def _member_for(db, channel_id: int, agent_id: int) -> ChannelMember | None:
+    return db.scalar(select(ChannelMember).where(
+        ChannelMember.channel_id == channel_id, ChannelMember.agent_id == agent_id
+    ))
+
+
+def _bootstrap_level(db, run: AgentRun, agent: Agent, session_key: str, context_hash: str) -> str:
+    """Full for a new session/static change, context for summary-only changes."""
+    if not session_key:
+        return "full"
+    member = _member_for(db, run.channel_id, agent.id)
+    if member is None or member.prompt_session_id != session_key:
+        return "full"
+    previous = str(member.prompt_context_hash or "")
+    if previous == context_hash:
+        return "none"
+    previous_static = previous.split(":", 1)[0]
+    current_static = context_hash.split(":", 1)[0]
+    return "context" if previous_static == current_static else "full"
+
+
+def _mark_bootstrap_sent(db, run: AgentRun, agent: Agent, session_key: str, context_hash: str) -> None:
+    """Remember bootstrap delivery only after Muse accepted the message."""
+    if not session_key:
+        return
+    member = _member_for(db, run.channel_id, agent.id)
+    if member is None:
+        return
+    member.prompt_session_id = session_key
+    member.prompt_context_hash = context_hash
+    db.commit()
+
 
 async def _broadcast_status(db, agent: Agent, task, run: AgentRun) -> None:
     """Broadcast task, agent and run changes after a direct transition."""
@@ -243,6 +284,25 @@ async def _fail_run(db, run_id: int, agent_id: int, detail: str, auth_failed: bo
         notification_service.notify_webhook("auth_expired", f"@{agent.handle} 登录已失效", safe_detail)
     await bridge_service.broadcast_agent_status(db, agent)
 
+async def _prepare_prompt(db, run, agent, task, trigger, context, roster):
+    """Ensure the Muse session, then build bootstrap-or-delta prompt for it."""
+    discussion = discussion_service.build_turn_block(db, run, trigger)
+    release_connection(db)  # session creation is network work; do not hold a connection
+    session_id = await asyncio.to_thread(_ensure_channel_session, run.id, agent.id)
+    session_key = _prompt_session_key(agent, session_id)
+    context_hash = _bootstrap_hash(agent, context, roster)
+    level = _bootstrap_level(db, run, agent, session_key, context_hash)
+    prompt = _build_prompt(
+        agent, task, trigger, context, roster, discussion=discussion,
+        bootstrap_level=level,
+    )
+    release_connection(db)  # prompt is built; release before attachment network work
+    attachments = await asyncio.to_thread(_stage_trigger_attachments, agent, trigger)
+    if attachments:
+        prompt = f"{prompt}\n\n【主人附件】\n{attachments}"
+    return prompt, session_id, session_key, context_hash
+
+
 async def process_run(run_id: int, agent_id: int) -> None:
     """Process one direct run end to end without blocking the event loop."""
     with SessionLocal() as db:
@@ -258,17 +318,13 @@ async def process_run(run_id: int, agent_id: int) -> None:
             await _broadcast_status(db, agent, task, run)
             release_connection(db)
             await asyncio.to_thread(_sync_local_pull_cache, agent.id, run.channel_id)
-            discussion = discussion_service.build_turn_block(db, run, trigger)
-            prompt = _build_prompt(agent, task, trigger, context, roster, discussion=discussion)
-            release_connection(db)  # prompt is built; release before attachment/session network work
-            attachments = await asyncio.to_thread(_stage_trigger_attachments, agent, trigger)
-            if attachments:
-                prompt = f"{prompt}\n\n【主人附件】\n{attachments}"
+            prompt, session_id, session_key, context_hash = await _prepare_prompt(
+                db, run, agent, task, trigger, context, roster
+            )
             snapshot = SimpleNamespace(
                 id=agent.id, handle=agent.handle, muse_cookie_enc=agent.muse_cookie_enc,
                 muse_proxy_url=agent.muse_proxy_url, muse_session_id=agent.muse_session_id,
             )
-            session_id = await asyncio.to_thread(_ensure_channel_session, run.id, agent.id)
             on_progress = _progress_callback(asyncio.get_running_loop(), run.channel_id, agent, run.id)
             lease_heartbeat = (
                 asyncio.create_task(_lease_heartbeat(task.id, lease_token))
@@ -281,6 +337,7 @@ async def process_run(run_id: int, agent_id: int) -> None:
                     lease_heartbeat.cancel()
                     with suppress(asyncio.CancelledError):
                         await lease_heartbeat
+            _mark_bootstrap_sent(db, run, agent, session_key, context_hash)
             await _finish_success(db, run, agent, task, lease_token, reply)
         except muse_direct_client.MuseCancelledError:
             db.rollback()

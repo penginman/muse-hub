@@ -8,6 +8,7 @@
 - **数据库连接池耗尽**：等待智能体/LLM 回复、审批与主动推送同步、额度/邀请码读取、附件下载和 Bridge 长轮询期间不再占用 SQLite 连接；连接池改为显式配置（默认 10 + 20 溢出，可用 `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` / `DB_POOL_TIMEOUT_SECONDS` 调整），避免 `QueuePool limit ... reached` 后调度与 Runner 一起卡死。
 
 ### 性能与 Token 优化
+- **同一会话不重复塞长上下文**：每个智能体在每个频道的 Muse 会话只在首条（或会话重建、守则/职责变更）时注入完整守则与背景；后续只发原话和未见队友消息增量，阶段摘要/长期规则/成员名单变化时只补发变化的上下文，不再每条重复整套长文本。
 - **极致省 Token（零上下文直发）**：开启 `context_pull_enabled` 时，群聊与私聊消息不再重复附带历史记录、提示栏或个人长期记忆；将「按需调用 `hubctl.py brief <频道ID>` 访问本地 API」写死进 `AGENTS.md` 烧录到 VM。
 - **`@all` / `@mention` 与 `/discuss` 解耦**：普通 `@all` / 多成员提及回归并行直发，不再强行套用顺序圆桌讨论模板或向 Tier 1 写入【讨论沉淀】；仅显式 `/discuss` 进入顺序圆桌讨论，且讨论模板瘦身约 55%。
 - **数据库与前端构建优化**：新增 SQLite 3 条高频复合索引（`agent_runs(channel_id, status)`、`agent_runs(agent_id, status)`、`messages(channel_id, id)`）；消除 `GET /api/channels` 和 `dispatch_service` 的 N+1 查询；`/api/media/{file_id}` 增加不可变浏览器缓存；消除 Vite 构建全部 5 条 Rollup 循环分包警告与动静态混用警告。

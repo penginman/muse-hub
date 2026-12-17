@@ -106,6 +106,8 @@ def _migrate_v2_columns(connection) -> None:
     _ensure_column(connection, "agents", "llm_base_url", "VARCHAR(512)")
     _ensure_column(connection, "agents", "llm_api_key_enc", "TEXT")
     _ensure_column(connection, "channel_members", "meta_session_id", "TEXT")
+    _ensure_column(connection, "channel_members", "prompt_session_id", "TEXT")
+    _ensure_column(connection, "channel_members", "prompt_context_hash", "VARCHAR(160)")
     _ensure_column(connection, "channel_members", "last_read_message_id", "INTEGER NOT NULL DEFAULT 0")
 
 

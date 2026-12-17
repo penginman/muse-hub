@@ -44,6 +44,8 @@ class ChannelMember(IdMixin, Base):
     )
     auto_reply: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     meta_session_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    prompt_session_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    prompt_context_hash: Mapped[str | None] = mapped_column(String(160), nullable=True)
     last_read_message_id: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     joined_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
