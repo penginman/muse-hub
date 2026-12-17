@@ -4,7 +4,6 @@ import { computed, ref } from 'vue'
 import { Pin, Trash2, Sparkles, ChevronDown, ChevronRight, Layers, Pencil, RefreshCw, History, Check, X } from 'lucide-vue-next'
 import { channelApi } from '@/api/channels'
 import { ApiError } from '@/api/client'
-import MemoryBurnBox from '@/components/channels/MemoryBurnBox.vue'
 import type { AgentOut, ContextBundleOut, ContextItemOut } from '@/types/muse'
 
 const props = defineProps<{ channelId: number | null; contextBundle: ContextBundleOut | null; agents: AgentOut[] }>()
@@ -106,7 +105,6 @@ function kindLabel(kind: string): string {
 
 <template>
   <div class="flex-1 overflow-y-auto feishu-scroll p-3 space-y-3 text-xs">
-    <MemoryBurnBox :channel-id="channelId" :pinned-items="pinnedItems" :has-summary="Boolean(contextBundle?.summary)" :agents="agents" @toast="emit('toast', $event)" />
     <div class="p-3 rounded-xl border border-[#EAEAEF] bg-[#FAFAFB] space-y-2">
       <div class="font-medium text-[#111113] flex items-center gap-1.5">
         <Pin class="w-3.5 h-3.5 text-[#52525B]" />{{ $t('chat.0017') }}</div>
@@ -188,3 +186,4 @@ function kindLabel(kind: string): string {
     </div>
   </div>
 </template>
+

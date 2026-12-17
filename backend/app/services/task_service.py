@@ -830,6 +830,8 @@ def review_task(
     )
     _close_review_runs(db, task_id, "done", "review_approved")
     _release_review_assignee(db, task_id, task.assignee_agent_id)
+    from app.services import context_service
+    context_service.record_task_conclusion(db, approved, actor)
     db.commit()
     return approved, [], wake_downstream_tasks(db, approved)
 

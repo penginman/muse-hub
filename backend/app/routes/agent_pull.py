@@ -9,7 +9,7 @@ from app.models import Agent
 from app.routes.deps import get_current_agent
 from app.schemas.agent_memory import AgentChannelRead, AgentMemoryCreate
 from app.schemas.common import Data
-from app.services import agent_memory_service, agent_pull_service
+from app.services import agent_memory_service, agent_pull_service, context_service
 
 router = APIRouter(tags=["agent-bridge"])
 
@@ -56,6 +56,19 @@ def channel_memory(
 ) -> dict:
     """Return the channel memory overview and this agent's read cursor."""
     return {"data": agent_memory_service.channel_memory_snapshot(db, agent, channel_id)}
+
+
+@router.get("/api/agent-bridge/channels/{channel_id}/memory/search", response_model=Data[dict])
+def search_channel_memory(
+    channel_id: int,
+    q: str = Query(default="", max_length=200),
+    limit: int = Query(default=20, ge=1, le=50),
+    agent: Agent = Depends(get_current_agent),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Layered ledger/summary/message search for a channel member agent."""
+    agent_memory_service.channel_memory_snapshot(db, agent, channel_id)
+    return {"data": context_service.search_channel_memory(db, channel_id, q, limit)}
 
 
 @router.post(
