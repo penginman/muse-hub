@@ -104,3 +104,22 @@ def mark_channel_read(db: Session, agent: Agent, channel_id: int, message_id: in
         db.refresh(member)
     cursor = int(member.last_read_message_id or 0)
     return {"last_read_message_id": cursor, "cursor": cursor}
+
+
+def toggle_reaction(db: Session, agent: Agent, channel_id: int, message_id: int, emoji: str) -> dict:
+    """Toggle one emoji on a channel message meta (ack without waking anyone)."""
+    _member_for_channel(db, agent, channel_id)
+    message = db.get(Message, message_id)
+    if message is None or message.channel_id != channel_id:
+        raise NotFoundError("消息不在本频道")
+    emoji = (emoji or "👍").strip()[:8]
+    meta = message.meta
+    reactions = [r for r in meta.get("reactions", []) if isinstance(r, str)]
+    if emoji in reactions:
+        reactions.remove(emoji)
+    else:
+        reactions.append(emoji)
+    meta["reactions"] = reactions
+    message.meta_json = json.dumps(meta, ensure_ascii=False)
+    db.commit()
+    return {"message_id": message_id, "emoji": emoji, "reactions": reactions}

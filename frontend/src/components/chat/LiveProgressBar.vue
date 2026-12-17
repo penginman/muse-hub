@@ -91,6 +91,11 @@ const rows = computed<DisplayRow[]>(() => {
   }))
 })
 
+function formatElapsed(sec: number): string {
+  if (sec < 60) return `${sec}s`
+  const m = Math.floor(sec / 60)
+  return m < 60 ? `${m}m${String(sec % 60).padStart(2, '0')}s` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}m`
+}
 const hasActive = computed(() => rows.value.length > 0)
 const previewRows = computed(() => rows.value.slice(0, 3))
 const anyStalled = computed(() => rows.value.some((r) => r.stalled))
@@ -237,7 +242,7 @@ onUnmounted(() => {
             <div class="flex items-center gap-1.5 shrink-0">
               <span v-if="siteLabel(row)" class="max-w-[110px] truncate px-1.5 py-0.5 rounded bg-[#FFF3E0] text-[#AD4E00] text-[10px]">{{ row.stalled ? $t('chat.0184') : '' }}{{ siteLabel(row) }}</span>
               <button v-if="needsVm(row)" type="button" class="px-1.5 py-0.5 rounded bg-[#18181B] text-white text-[10px] font-medium pressable max-sm:min-h-10" @click="emit('openVmScreen', row.agentId)">{{ $t('chat.0185') }}</button>
-              <span v-if="row.elapsed !== null" class="text-[10px] font-mono text-[#8A8A93]">{{ row.elapsed }}s</span>
+              <span v-if="row.elapsed !== null" class="text-[10px] font-mono text-[#8A8A93]">{{ formatElapsed(row.elapsed) }}</span>
               <button type="button" class="px-2 py-1 rounded-lg pressable text-[11px] text-[#DC2626] hover:bg-[#FEF2F2] max-sm:min-h-10 disabled:opacity-50" :disabled="isStopping(row.agentId)" @click="stopAll(row.agentId)">{{ isStopping(row.agentId) ? $t('chat.0186') : $t('chat.0187') }}</button>
             </div>
           </div>
@@ -265,7 +270,7 @@ onUnmounted(() => {
             <span class="font-medium text-[#111113] shrink-0">@{{ rows[0].handle }}</span>
             <span class="truncate text-[13px]" :class="rows[0].draft ? 'text-[#111113]' : rows[0].stalled ? 'text-[#AD4E00] font-medium' : 'text-[#52525B]'">{{ rows[0].step }}</span>
             <span v-if="siteLabel(rows[0])" class="hidden sm:inline max-w-[180px] truncate px-1.5 py-0.5 rounded bg-[#FFF3E0] text-[#AD4E00] text-[10px]">{{ rows[0].stalled ? $t('chat.0184') : '' }}{{ siteLabel(rows[0]) }}</span>
-            <span v-if="rows[0].elapsed !== null" class="text-[11px] font-mono tabular-nums shrink-0" :class="rows[0].stalled ? 'text-[#AD4E00]' : 'text-[#8A8A93]'">{{ rows[0].elapsed }}s</span>
+            <span v-if="rows[0].elapsed !== null" class="text-[11px] font-mono tabular-nums shrink-0" :class="rows[0].stalled ? 'text-[#AD4E00]' : 'text-[#8A8A93]'">{{ formatElapsed(rows[0].elapsed) }}</span>
           </template>
 
           <template v-else>
@@ -275,7 +280,7 @@ onUnmounted(() => {
               <template v-for="(r, idx) in previewRows" :key="r.key">
                 <span v-if="idx > 0" class="mx-1 text-[#D4D4D8]">·</span>
                 <span class="font-medium text-[#111113]">@{{ r.handle }}</span>
-                <span v-if="r.elapsed !== null" class="ml-0.5 font-mono text-[11px] text-[#8A8A93]">{{ r.elapsed }}s</span>
+                <span v-if="r.elapsed !== null" class="ml-0.5 font-mono text-[11px] text-[#8A8A93]">{{ formatElapsed(r.elapsed) }}</span>
               </template>
               <span v-if="overflowCount > 0" class="ml-1 text-[#111113] font-medium">+{{ overflowCount }}</span>
             </span>
