@@ -12,7 +12,7 @@ from app.models.base import utcnow
 from app.services import channel_service, vm_screen_service
 
 ACTIVE_STATUSES = ("queued", "running", "waiting_approval")
-STALLED_SECONDS = 35.0
+STALLED_SECONDS = 180.0
 RECENT_STEP_LIMIT = 8
 MAX_BROWSER_URL_LENGTH = 120
 MAX_BROWSER_TITLE_LENGTH = 80

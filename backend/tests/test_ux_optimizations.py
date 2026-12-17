@@ -163,7 +163,7 @@ def test_progress_callback_updates_agent_current_step(client, admin_headers, age
     assert stored_agent(agent["id"]).current_step == "正在浏览器操作: 点击登录"
     with SessionLocal() as db:
         steps = list(db.scalars(select(AgentRunStep).where(AgentRunStep.run_id == run_id)).all())
-    assert len(steps) == 1
+    assert len(steps) == 2  # heartbeat step keeps live status fresh
     assert steps[0].kind == "progress"
 
 
