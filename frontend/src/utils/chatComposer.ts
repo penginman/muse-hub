@@ -69,13 +69,24 @@ export function formatAgentOption(agent: AgentOut): string {
   return `@${agent.handle} (${agent.display_name} · ${role} · ${status})`
 }
 
+// Mention queries may be typed by remark name (e.g. Chinese) or by handle,
+// so accept Unicode letters/numbers in addition to handle characters.
+const MENTION_QUERY_RE = /(?:^|\s)@([\p{L}\p{N}_-]*)$/u
+
 export function mentionQuery(value: string): string | null {
-  const matched = value.match(/(?:^|\s)@([a-zA-Z0-9_-]*)$/)
+  const matched = value.match(MENTION_QUERY_RE)
   return matched ? matched[1].toLowerCase() : null
+}
+
+export function applyMentionSelection(value: string, handle: string): string {
+  // Selection always inserts the handle, even when searched by remark name,
+  // so backend mention routing is unchanged.
+  return value.replace(/(^|\s)@([\p{L}\p{N}_-]*)$/u, `$1@${handle} `)
 }
 
 export function mentionCandidatesFor(members: AgentOut[], query: string | null): MentionCandidate[] {
   if (query === null) return []
+  const normalizedQuery = query.toLowerCase()
   const sorted = sortAgentsForAssignment(members).map((agent) => {
     const meta = agentStatusMeta(agent.status)
     return {
@@ -90,9 +101,9 @@ export function mentionCandidatesFor(members: AgentOut[], query: string | null):
   const allEntry: MentionCandidate = { handle: 'all', display_name: i18nText("common.10457"), roleLabel: i18nText("common.10458"), dotClass: 'bg-[#18181B]' }
   return [allEntry, ...sorted]
     .filter((member) =>
-      member.handle.toLowerCase().includes(query)
-      || member.display_name.toLowerCase().includes(query)
-      || (member.roleLabel || '').toLowerCase().includes(query),
+      member.handle.toLowerCase().includes(normalizedQuery)
+      || member.display_name.toLowerCase().includes(normalizedQuery)
+      || (member.roleLabel || '').toLowerCase().includes(normalizedQuery),
     )
     .slice(0, 8)
 }
