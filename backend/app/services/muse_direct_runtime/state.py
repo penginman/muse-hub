@@ -16,7 +16,7 @@ _agent_workers: dict[int, asyncio.Task] = {}
 
 REFRESH_COOLDOWN_SECONDS = 1800.0
 
-PROGRESS_STEP_LIMIT = 20
+PROGRESS_STEP_LIMIT = 1000
 
 
 __all__ = [

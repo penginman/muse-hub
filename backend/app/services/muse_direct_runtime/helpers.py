@@ -201,11 +201,12 @@ def _progress_callback(loop, channel_id: int, agent: Agent, run_id: int | None =
         heartbeat = _is_heartbeat_text(value)
         stalled = "无新进度" in value or value.startswith("已等待 ")
         draft = value.startswith("✍️ ")
-        if not heartbeat and value != last_text[0]:
+        if value != last_text[0]:
             last_text[0] = value
-            _sync_agent_step(agent_id, value)
+            if not heartbeat:
+                _sync_agent_step(agent_id, value)
             if not draft and run_id is not None:
-                _record_progress_step(run_id, value, elapsed, False)
+                _record_progress_step(run_id, value, elapsed, stalled)
         payload = {"agent_id": agent_id, "handle": handle, "status": "working",
                    "current_step": value[:400] if draft else value[:200], "progress": 30,
                    "elapsed_seconds": elapsed, "stalled": stalled, "draft": draft}

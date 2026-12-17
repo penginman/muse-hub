@@ -244,6 +244,9 @@ def _progress_text(event: dict) -> str | None:
     if isinstance(tool, dict):
         tool = tool.get("name") or tool.get("tool") or tool.get("type")
     if tool and not browser_event:
+        detail = _find_payload_value(payload, ("command", "cmd", "title", "label", "path"))
+        if detail and detail != str(tool):
+            return f"正在执行工具: {tool} · {detail[:60]}"
         return f"正在执行工具: {tool}"
     if "thinking" in name:
         return "正在思考..."
@@ -279,11 +282,12 @@ def _silent_heartbeat(started_at: float, last_event_at: float,
     if now - last_notice_at < SILENT_NOTICE_INTERVAL_SECONDS:
         return None
     elapsed = int(max(0.0, now - started_at))
+    label = f"{elapsed // 60}分{elapsed % 60:02d}秒" if elapsed >= 60 else f"{elapsed}秒"
     if silent >= SILENT_STALL_SECONDS:
         where = f"当前停在 {site}，" if site else ""
-        return (f"已等待 {elapsed}s 无新进度（{where}可能卡在网页验证或待审批，"
+        return (f"已等待 {label} 无新进度（{where}可能卡在网页验证或待审批，"
                 "可点「看 VM」接管或「停止」）")
-    return f"已运行 {elapsed}s，等待 Muse 返回下一步..."
+    return f"已运行 {label}，等待 Muse 返回下一步..."
 
 def _browser_progress_snapshot(gateway) -> tuple[str, str, str] | None:
     """Best-effort read of Meta VM's live browser step from computer.context."""
@@ -323,9 +327,12 @@ def _is_media_generation_event(event: dict) -> bool:
     if any(key in name for key in ("screenshot", "browser", "computer")):
         return False
     payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
-    blob = json.dumps(payload, ensure_ascii=False).lower()
-    return any(key in f"{name} {blob}" for key in ("media", "video", "image")) and (
-        "generat" in blob or "media" in name
+    tool = payload.get("tool") or payload.get("tool_name") or payload.get("name") or ""
+    if isinstance(tool, dict):
+        tool = tool.get("name") or tool.get("tool") or tool.get("type") or ""
+    identity = f"{name} {tool}".lower()
+    return any(key in identity for key in ("media", "video", "image")) and (
+        "generat" in identity or "media" in identity
     )
 
 

@@ -187,7 +187,7 @@ def test_scenario_03_live_progress_stall_and_stop(client, admin_headers, agent_f
     ch = channel(client, admin_headers, "live")
     member(client, admin_headers, ch["id"], agent["id"])
     run_id, _message_id = add_run(ch["id"], agent["id"], status="running")
-    stale_id, _ = add_run(ch["id"], agent["id"], status="running", age_seconds=45)
+    stale_id, _ = add_run(ch["id"], agent["id"], status="running", age_seconds=200)
     events = []
 
     async def fake_broadcast(channel_id, event_name, payload):
@@ -208,13 +208,13 @@ def test_scenario_03_live_progress_stall_and_stop(client, admin_headers, agent_f
     assert {"elapsed_seconds", "stalled", "current_step"} <= set(statuses[-1])
     with SessionLocal() as db:
         steps = db.query(AgentRunStep).filter(AgentRunStep.run_id == run_id).order_by(AgentRunStep.step_no).all()
-        assert [step.kind for step in steps] == ["progress", "progress"]
-        assert all(step.detail_json.find("正在") >= 0 for step in steps)
+        assert [step.kind for step in steps] == ["progress", "progress", "progress"]  # heartbeat recorded too
+        assert steps[0].detail_json.find("正在") >= 0
     live = data(client.get(f"/api/channels/{ch['id']}/live-status", headers=admin_headers))
     items = {item["run_id"]: item for item in live["items"]}
-    assert items[run_id]["current_step"] == "正在浏览器操作: 点击登录"
-    assert items[run_id]["stalled"] is False and len(items[run_id]["recent_steps"]) == 2
-    assert items[stale_id]["stalled"] is True and items[stale_id]["elapsed_seconds"] >= 45
+    assert "无新进度" in items[run_id]["current_step"]
+    assert items[run_id]["stalled"] is True and len(items[run_id]["recent_steps"]) == 3
+    assert items[stale_id]["stalled"] is True and items[stale_id]["elapsed_seconds"] >= 200
 
     gateway = _MemoryGateway()
     _patch_session(monkeypatch, gateway)
@@ -243,7 +243,8 @@ def test_progress_text_and_silent_heartbeat_contract():
     assert text(commentary_ev) == "我先查一下任务"
     assert muse_direct_client._silent_heartbeat(100, 100, 0, 111.9) is None
     assert "已运行" in muse_direct_client._silent_heartbeat(100, 100, 0, 120)
-    assert "无新进度" in muse_direct_client._silent_heartbeat(100, 100, 0, 140)
+    assert "无新进度" not in muse_direct_client._silent_heartbeat(100, 100, 0, 140)
+    assert "无新进度" in muse_direct_client._silent_heartbeat(100, 100, 0, 300)
 
 def _choice_message(channel_id, agent, widget_id="widget-e2e"):
     with SessionLocal() as db:
