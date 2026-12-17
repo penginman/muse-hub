@@ -30,6 +30,8 @@ export interface TaskReviewInput {
 export interface TaskOut {
   id: number
   channel_id: number
+  thread_id?: number | null
+  source_message_id?: number | null
   parent_task_id: number | null
   depends_on_task_id: number | null
   title: string

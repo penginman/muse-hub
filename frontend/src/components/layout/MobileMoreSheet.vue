@@ -98,8 +98,7 @@ async function requestLogout() {
         </div>
 
         <div class="rounded-xl border border-[#EAEAEF] bg-[#FAFAFB] divide-y divide-[#F1F1F2] overflow-hidden">
-          <button class="w-full min-h-[46px] px-3.5 flex items-center gap-3 text-[14px] text-[#111113] active:bg-[#F4F4F5]" @click="emit('close'); emit('selectNav', 'roles')">
-            <Sparkles class="w-[18px] h-[18px] text-[#52525B]" />{{ $t('layout.0035') }}</button>
+          
           <button class="w-full min-h-[46px] px-3.5 flex items-center gap-3 text-[14px] text-[#111113] active:bg-[#F4F4F5]" @click="openPanel('quota')">
             <Gauge class="w-[18px] h-[18px] text-[#52525B]" />{{ $t('agents.0112') }}</button>
           <button class="w-full min-h-[46px] px-3.5 flex items-center gap-3 text-[14px] text-[#111113] active:bg-[#F4F4F5]" @click="openPanel('fleet')">

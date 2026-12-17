@@ -43,7 +43,6 @@ const actions = computed<Array<{ key: string; label: string; hint: string; icon:
   { key: 'quick-settings', label: i18nText("agents.0119"), hint: i18nText("layout.0008"), icon: Settings, action: 'settings' },
   { key: 'quick-overview', label: i18nText("layout.0012"), hint: i18nText("layout.0013"), icon: Radar, action: 'overview' },
   { key: 'quick-approvals', label: i18nText("layout.0014"), hint: i18nText("layout.0013"), icon: ShieldCheck, action: 'approvals' },
-  { key: 'quick-roles', label: i18nText("layout.0015"), hint: i18nText("layout.0013"), icon: Sparkles, action: 'roles' },
 ])
 
 function fuzzy(label: string, q: string): boolean {
@@ -151,3 +150,4 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKey))
     </div>
   </div>
 </template>
+

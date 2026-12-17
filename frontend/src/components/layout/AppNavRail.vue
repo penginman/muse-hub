@@ -77,15 +77,6 @@ defineEmits<{
           <span v-if="agentCount > 0" class="absolute top-1 right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-[#E4E4E8] dark:bg-white/15 text-[9px] leading-[15px] text-[#52525B] dark:text-white/80 font-medium text-center">{{ agentCount }}</span>
         </button>
 
-        <button
-          class="w-full py-2 rounded-xl flex flex-col items-center gap-0.5 pressable whitespace-nowrap"
-          :class="activeNav === 'roles' ? 'bg-white text-[#111113] font-medium shadow-[0_1px_2px_rgba(0,0,0,0.06),0_0_0_1px_rgba(0,0,0,0.05)]' : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06] hover:text-[#111113]'"
-          :title="$t('layout.0072')"
-          @click="$emit('selectNav', 'roles')"
-        >
-          <Sparkles class="w-[18px] h-[18px]" :stroke-width="activeNav === 'roles' ? 2 : 1.75" />
-          <span class="text-[10px]">{{ $t('chat.0219') }}</span>
-        </button>
 
         <button
           class="w-full py-2 rounded-xl flex flex-col items-center gap-0.5 relative pressable whitespace-nowrap"

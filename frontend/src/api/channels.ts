@@ -7,6 +7,7 @@ import type {
   LiveRunItemOut,
   MessageOut,
   PageData,
+  ThreadOut,
 } from '@/types/muse'
 
 export const channelApi = {
@@ -14,7 +15,7 @@ export const channelApi = {
     apiRequest<PageData<ChannelOut>>(`/api/channels?page=${page}&page_size=${pageSize}`),
   create: (body: { slug: string; name: string; topic?: string; max_hops?: number }) =>
     apiRequest<ChannelOut>('/api/channels', { method: 'POST', body: JSON.stringify(body) }),
-  update: (channelId: number, body: { name?: string; topic?: string; max_hops?: number }) =>
+  update: (channelId: number, body: { name?: string; topic?: string; max_hops?: number; default_agent_id?: number | null }) =>
     apiRequest<ChannelOut>(`/api/channels/${channelId}`, { method: 'PATCH', body: JSON.stringify(body) }),
   remove: (channelId: number) =>
     apiRequest<{ id: number; deleted: boolean }>(`/api/channels/${channelId}`, { method: 'DELETE' }),
@@ -30,10 +31,27 @@ export const channelApi = {
       method: 'POST',
       body: JSON.stringify({ agent_id: agentId, auto_reply: autoReply }),
     }),
-  updateMember: (channelId: number, agentId: number, autoReply: boolean) =>
+  updateMember: (channelId: number, agentId: number, autoReply: boolean, channelRole?: string) =>
     apiRequest<ChannelMemberOut>(`/api/channels/${channelId}/members/${agentId}`, {
       method: 'PATCH',
-      body: JSON.stringify({ auto_reply: autoReply }),
+      body: JSON.stringify({ auto_reply: autoReply, ...(channelRole ? { channel_role: channelRole } : {}) }),
+    }),
+  listThreads: (channelId: number) =>
+    apiRequest<PageData<ThreadOut>>(`/api/channels/${channelId}/threads`),
+  createThread: (channelId: number, body: { title?: string; root_message_id?: number; task_id?: number }) =>
+    apiRequest<ThreadOut>(`/api/channels/${channelId}/threads`, {
+      method: 'POST', body: JSON.stringify(body),
+    }),
+  updateThread: (channelId: number, threadId: number, body: { title?: string; status?: string; task_id?: number }) =>
+    apiRequest<ThreadOut>(`/api/channels/${channelId}/threads/${threadId}`, {
+      method: 'PATCH', body: JSON.stringify(body),
+    }),
+  listThreadMessages: (channelId: number, threadId: number) =>
+    apiRequest<PageData<MessageOut>>(
+      `/api/channels/${channelId}/messages?page=1&page_size=100&thread_id=${threadId}`),
+  postThreadMessage: (channelId: number, threadId: number, content: string) =>
+    apiRequest<MessageOut>(`/api/channels/${channelId}/messages`, {
+      method: 'POST', body: JSON.stringify({ content, thread_id: threadId }),
     }),
   removeMember: (channelId: number, agentId: number) =>
     apiRequest<{ id: number }>(`/api/channels/${channelId}/members/${agentId}`, { method: 'DELETE' }),

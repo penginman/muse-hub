@@ -1,0 +1,68 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { channelApi } from '@/api/channels'
+import type { ChannelOut } from '@/types/muse'
+
+const props = defineProps<{ channel: ChannelOut | null }>()
+const emit = defineEmits<{
+  (e: 'toast', payload: { text: string; tone: 'info' | 'success' | 'error' }): void
+  (e: 'changed'): void
+}>()
+
+const roles = [
+  { value: 'supervisor', label: '主管' },
+  { value: 'member', label: '成员' },
+  { value: 'reviewer', label: '审查者' },
+  { value: 'observer', label: '观察者' },
+]
+const members = computed(() => props.channel?.members || [])
+
+async function setRole(agentId: number, autoReply: boolean, role: string) {
+  if (!props.channel) return
+  await channelApi.updateMember(props.channel.id, agentId, role === 'observer' ? false : autoReply, role)
+  emit('toast', { text: '频道角色已更新', tone: 'success' })
+  emit('changed')
+}
+
+async function setDefault(value: string) {
+  if (!props.channel) return
+  await channelApi.update(props.channel.id, {
+    default_agent_id: value ? Number(value) : null,
+  })
+  emit('toast', { text: '默认主管已更新：不 @ 时由主管接话', tone: 'success' })
+  emit('changed')
+}
+</script>
+
+<template>
+  <div class="flex-1 overflow-y-auto p-3 space-y-3 text-[13px]">
+    <div class="rounded-xl border border-[#E8E8EC] bg-white p-3">
+      <div class="font-medium text-[#111113]">默认主管</div>
+      <p class="mt-0.5 text-[11px] text-[#8A8A93]">不 @ 任何人时由默认主管接话，再由主管分发任务。</p>
+      <select
+        class="mt-2 w-full rounded-lg border border-[#E4E4E8] bg-white px-2.5 py-2"
+        :value="channel?.default_agent_id ?? ''"
+        @change="setDefault(($event.target as HTMLSelectElement).value)"
+      >
+        <option value="">未设置（按主管角色/总管兜底）</option>
+        <option v-for="m in members" :key="m.agent_id" :value="m.agent_id">
+          {{ m.display_name }}（@{{ m.handle }}）
+        </option>
+      </select>
+    </div>
+    <div v-for="m in members" :key="m.agent_id" class="rounded-xl border border-[#E8E8EC] bg-white p-3 flex items-center gap-2">
+      <div class="flex-1 min-w-0">
+        <div class="font-medium text-[#111113] truncate">{{ m.display_name }}</div>
+        <div class="text-[11px] text-[#8A8A93]">@{{ m.handle }}</div>
+      </div>
+      <select
+        class="rounded-lg border border-[#E4E4E8] bg-white px-2 py-1.5 shrink-0"
+        :value="m.channel_role || 'member'"
+        @change="setRole(m.agent_id, m.auto_reply, ($event.target as HTMLSelectElement).value)"
+      >
+        <option v-for="role in roles" :key="role.value" :value="role.value">{{ role.label }}</option>
+      </select>
+    </div>
+    <p v-if="!members.length" class="text-[#8A8A93]">本频道还没有成员。</p>
+  </div>
+</template>
