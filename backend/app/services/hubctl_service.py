@@ -433,6 +433,16 @@ def cmd_memory(args):
     return request("GET", "/api/agent-bridge/channels/%d/memory" % args.channel_id)
 
 
+def cmd_memory_search(args):
+    import urllib.parse
+    q = urllib.parse.quote(args.keyword)
+    return request(
+        "GET",
+        "/api/agent-bridge/channels/%d/memory/search?q=%s&limit=%d"
+        % (args.channel_id, q, args.limit),
+    )
+
+
 def cmd_memory_add(args):
     body = {"kind": args.kind, "content": args.content}
     if args.sources:
@@ -519,6 +529,11 @@ def add_action_commands(sub):
     parser = sub.add_parser("memory", help="show channel memory and read cursor")
     parser.add_argument("channel_id", type=int)
     parser.set_defaults(handler=cmd_memory)
+    parser = sub.add_parser("memory-search", help="layered search: ledger, summaries, messages")
+    parser.add_argument("channel_id", type=int)
+    parser.add_argument("keyword")
+    parser.add_argument("--limit", type=int, default=20)
+    parser.set_defaults(handler=cmd_memory_search)
     parser = sub.add_parser("memory-add", help="record source-backed channel memory")
     parser.add_argument("channel_id", type=int)
     parser.add_argument("--kind", choices=("decision", "fact", "open_question"), default="decision")

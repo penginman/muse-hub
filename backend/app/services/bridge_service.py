@@ -372,6 +372,8 @@ def complete_task(db: Session, task_id: int, agent: Agent, payload: TaskComplete
     db.commit()
     db.refresh(task)
     if target_status == "done":
+        context_service.record_task_conclusion(db, task, agent.handle)
+        db.commit()
         task_service.wake_downstream_tasks(db, task)
     return task_service.task_to_dict(task)
 

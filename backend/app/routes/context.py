@@ -26,6 +26,17 @@ def get_context(
     return {"data": ContextBundleOut.model_validate(data)}
 
 
+@router.get("/{channel_id}/context/search", response_model=Data[dict])
+def search_context(
+    channel_id: int,
+    q: str = Query(default="", max_length=200),
+    limit: int = Query(default=20, ge=1, le=50),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Layered search over ledger, summaries and raw messages (on demand only)."""
+    return {"data": context_service.search_channel_memory(db, channel_id, q, limit)}
+
+
 @router.post("/{channel_id}/context", response_model=Data[ContextItemOut], status_code=201)
 def pin_context(
     channel_id: int,

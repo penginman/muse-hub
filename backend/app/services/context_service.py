@@ -387,3 +387,62 @@ def delete_context_item(db: Session, channel_id: int, item_id: int) -> None:
         raise NotFoundError("记忆条目不存在")
     db.delete(item)
     db.commit()
+
+
+def search_channel_memory(db: Session, channel_id: int, query: str, limit: int = 20) -> dict:
+    """Layered on-demand search: conclusion ledger, summaries, raw messages.
+
+    Nothing here is injected by default; agents pull only what a question
+    needs (L1 ledger first, then L2 summaries, then L3 raw history).
+    """
+    channel_service.get_channel(db, channel_id)
+    needle = f"%{(query or '').strip()}%"
+    if needle == "%%":
+        return {"channel_id": channel_id, "query": query, "ledger": [], "summaries": [], "messages": []}
+    items = db.scalars(
+        select(ContextItem).where(
+            ContextItem.channel_id == channel_id,
+            ContextItem.superseded_by.is_(None),
+            ContextItem.content.ilike(needle),
+        ).order_by(ContextItem.id.desc()).limit(limit)
+    ).all()
+    messages = db.scalars(
+        select(Message).where(
+            Message.channel_id == channel_id,
+            Message.msg_type != "secret_receipt",
+            Message.content.ilike(needle),
+        ).order_by(Message.id.desc()).limit(limit)
+    ).all()
+    return {
+        "channel_id": channel_id,
+        "query": query,
+        "ledger": [context_item_to_dict(i) for i in items if i.kind != "thread_summary"],
+        "summaries": [context_item_to_dict(i) for i in items if i.kind == "thread_summary"],
+        "messages": [message_to_dict(m) for m in messages],
+    }
+
+
+def record_task_conclusion(db: Session, task: Task, actor: str) -> ContextItem | None:
+    """Write a finished task's outcome into the channel conclusion ledger once."""
+    summary = (task.result_summary or "").strip()
+    if not summary:
+        return None
+    marker = f"任务 #{task.id}《{task.title}》已完成："
+    exists = db.scalar(select(ContextItem.id).where(
+        ContextItem.channel_id == task.channel_id,
+        ContextItem.kind == "decision",
+        ContextItem.content.like(f"{marker}%"),
+    ).limit(1))
+    if exists is not None:
+        return None
+    item = ContextItem(
+        channel_id=task.channel_id, thread_id=task.thread_id,
+        agent_id=task.assignee_agent_id, kind="decision",
+        content=marker + summary[:1000], trust="high", pinned=False,
+        source_message_ids_json=json.dumps(
+            [task.source_message_id] if task.source_message_id else []
+        ),
+    )
+    db.add(item)
+    db.flush()
+    return item
