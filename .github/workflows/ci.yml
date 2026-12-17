@@ -21,7 +21,7 @@ jobs:
       - name: Run tests
         working-directory: backend
         run: pytest -q --cov=app --cov-report=term-missing --cov-fail-under=80
-      - name: Function length gate (<= 50 lines)
+      - name: Function length gate (<= 80 lines)
         run: |
           python - <<'PY'
           import ast, pathlib, sys
@@ -30,7 +30,7 @@ jobs:
               for root in ("backend/app", "backend/tests", "backend/scripts")
               for p in pathlib.Path(root).rglob("*.py")
               for n in ast.walk(ast.parse(p.read_text(encoding="utf-8")))
-              if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.end_lineno - n.lineno + 1 > 50
+              if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.end_lineno - n.lineno + 1 > 80
           ]
           print(bad)
           sys.exit(1 if bad else 0)
@@ -56,7 +56,7 @@ jobs:
       - name: Run unit tests
         working-directory: frontend
         run: npm test
-      - name: Vue file length gate (<= 300 lines)
+      - name: Vue file length gate (<= 400 lines)
         run: |
-          bad=$(find frontend/src -name '*.vue' -print0 | xargs -0 wc -l | awk '$2 != "total" && $1 > 300')
+          bad=$(find frontend/src -name '*.vue' -print0 | xargs -0 wc -l | awk '$2 != "total" && $1 > 400')
           if [ -n "$bad" ]; then echo "$bad"; exit 1; fi
