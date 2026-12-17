@@ -87,6 +87,19 @@ def create_channel_memory(
     return {"data": data}
 
 
+@router.post(
+    "/api/agent-bridge/channels/{channel_id}/messages/{message_id}/reactions",
+    response_model=Data[dict],
+)
+def react_to_message(
+    channel_id: int, message_id: int, payload: dict,
+    agent: Agent = Depends(get_current_agent), db: Session = Depends(get_db),
+) -> dict:
+    """Toggle this agent's emoji reaction: acknowledge without a text reply."""
+    return {"data": agent_memory_service.toggle_reaction(
+        db, agent, channel_id, message_id, str(payload.get("emoji") or "👍"))}
+
+
 @router.post("/api/agent-bridge/channels/{channel_id}/read", response_model=Data[dict])
 def mark_channel_read(
     channel_id: int,

@@ -47,6 +47,12 @@ class Settings(BaseSettings):
     cors_origins: str = "*"
 
     context_window_messages: int = Field(default=20, ge=2, le=100)
+    # Long agent work (refactors, builds) routinely runs many minutes.
+    # Only give up after this long with NO new session activity, and never
+    # wait past the absolute cap. Env: MUSE_REPLY_IDLE_TIMEOUT_SECONDS /
+    # MUSE_REPLY_MAX_SECONDS.
+    muse_reply_idle_timeout_seconds: float = Field(default=600.0, ge=30.0, le=7200.0)
+    muse_reply_max_seconds: float = Field(default=7200.0, ge=60.0, le=86400.0)
     context_pull_enabled: bool = True
     quota_refresh_interval_seconds: float = Field(default=300.0, ge=30.0, le=3600.0)
     quota_stale_seconds: float = Field(default=900.0, ge=60.0, le=86400.0)

@@ -7,6 +7,14 @@ class MuseDirectError(RuntimeError):
 class MuseAuthError(MuseDirectError):
     """The stored Muse cookie is missing, expired or rejected."""
 
+class MuseTimeoutError(MuseDirectError):
+    """No reply arrived within the idle/absolute wait budget.
+
+    The Muse session may still be working in the background, so callers
+    must not resend the prompt or report the run as failed.
+    """
+
+
 class MuseCancelledError(MuseDirectError):
     """The active generation run was manually cancelled by the operator."""
 
@@ -21,6 +29,7 @@ __all__ = [
     "MuseDirectError",
     "MuseAuthError",
     "MuseCancelledError",
+    "MuseTimeoutError",
     "MuseMailDisabledError",
     "MuseMailMissingError",
 ]

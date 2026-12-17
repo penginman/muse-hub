@@ -8,7 +8,11 @@ from types import SimpleNamespace
 
 from sqlalchemy import func, or_, select
 
+from datetime import timedelta
+
+from app.core.config import settings
 from app.core.db import SessionLocal
+from app.models.base import utcnow
 from app.models import Agent, AgentRun, AgentRunStep, Channel, ChannelMember, Task
 from app.realtime.hub import manager
 from app.services import cloud_login_cdp, discussion_service, muse_direct_client, session_binding_service
@@ -38,10 +42,20 @@ def _direct_agents(db) -> list[Agent]:
 def _next_queued_run(db, agent_id: int) -> AgentRun | None:
     """Find a run that is a chat delivery or a still-pending task when agent is not already running."""
     running = db.scalar(
-        select(AgentRun.id).where(AgentRun.agent_id == agent_id, AgentRun.status == "running").limit(1)
+        select(AgentRun).where(AgentRun.agent_id == agent_id, AgentRun.status == "running").limit(1)
     )
     if running is not None:
-        return None
+        # A background run past the absolute cap is truly stuck; release the
+        # agent instead of blocking its queue forever.
+        started = running.started_at or running.created_at
+        cap = settings.muse_reply_max_seconds + settings.muse_reply_idle_timeout_seconds
+        if started is not None and utcnow() - started > timedelta(seconds=cap):
+            running.status = "failed"
+            running.finished_at = utcnow()
+            running.error_detail = "background_run_stale"
+            db.commit()
+        else:
+            return None
     statement = (
         select(AgentRun)
         .outerjoin(Task, Task.id == AgentRun.task_id)

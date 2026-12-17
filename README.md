@@ -52,7 +52,7 @@ docker compose up -d --build
 - **群聊协作与极致省 Token**：`@handle` / `@all` 并行直发、`/discuss` 顺序圆桌讨论与结论沉淀、总管优先智能路由、`max_hops` 防环；零上下文直发架构，历史消息由智能体按需通过本地 API（`hubctl.py`）拉取。
 - **共享任务看板与安全转派**：任务契约与验收标准、幂等派发、CAS 租约、按能力/负载/额度综合评分推荐、进行中任务安全转派与阻塞链。
 - **VM 实时接管与分屏指挥**：noVNC 低延迟画面 + 左右分屏实时对话 + 一键接管/交还（专治验证码与登录墙）+ 远程剪贴板同步 + 工作区文件浏览。
-- **原生 SOUL 与三层记忆**：`SOUL.md` / `IDENTITY.md` / `AGENTS.md` / `USER.md` / `MEMORY.md` 网页直编与全军团批量烧录；频道长期钉选（Tier 1）+ 自动摘要（Tier 2）+ 滑动窗口（Tier 3）。
+- **原生 SOUL 与三层记忆**：`SOUL.md` / `IDENTITY.md` / `AGENTS.md` / `USER.md` / `MEMORY.md` 网页直编与全军团批量烧录；频道长期钉选（Tier 1）+ 活跃任务（Tier 2）+ 滑动窗口（Tier 3）。
 - **安全凭证、审批与扩展**：阅后即焚密文卡片（密码/验证码不落库）、逐成员 Sentinel 审批/YOLO 策略、OpenAI 兼容 `/v1` 网关、定时任务与飞书/企微/Bark/通用 Webhook 推送。
 
 ---

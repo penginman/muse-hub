@@ -289,6 +289,32 @@ async def _fail_run(db, run_id: int, agent_id: int, detail: str, auth_failed: bo
         notification_service.notify_webhook("auth_expired", f"@{agent.handle} 登录已失效", safe_detail)
     await bridge_service.broadcast_agent_status(db, agent)
 
+async def _background_timeout(db, run_id: int, agent_id: int) -> None:
+    """Wait budget exhausted but the session may still be working.
+
+    Keep the run alive (proactive sync delivers the final reply), tell the
+    channel it is still running instead of falsely reporting failure, and
+    never resend the prompt.
+    """
+    run = db.get(AgentRun, run_id)
+    agent = db.get(Agent, agent_id)
+    if run is None or agent is None or run.status != "running":
+        return
+    run.error_detail = "background_timeout"
+    agent.status = "working"
+    agent.current_step = "仍在后台执行，完成后自动同步"
+    notice = Message(
+        channel_id=run.channel_id, sender_type="system", sender_name="system",
+        msg_type="system", mentions_json="[]", hop_count=0,
+        content=f"⏳ @{agent.handle} 仍在后台执行（已超过等待窗口），不是失败；完成后会自动同步到这里，无需重试。",
+        meta_json=json.dumps({"background_run_id": run.id, "agent_id": agent.id}, ensure_ascii=False),
+    )
+    db.add(notice)
+    db.commit()
+    await manager.broadcast(run.channel_id, "message.created", context_service.message_to_dict(notice))
+    await bridge_service.broadcast_agent_status(db, agent)
+
+
 async def _prepare_prompt(db, run, agent, task, trigger, context, roster):
     """Ensure the Muse session, then build bootstrap-or-delta prompt for it."""
     discussion = discussion_service.build_turn_block(db, run, trigger)
@@ -347,6 +373,10 @@ async def process_run(run_id: int, agent_id: int) -> None:
                         await lease_heartbeat
             _mark_bootstrap_sent(db, run, agent, session_key, context_hash, scope)
             await _finish_success(db, run, agent, task, lease_token, reply)
+        except muse_direct_client.MuseTimeoutError:
+            db.rollback()
+            logger.warning("muse_direct run %s still working in background for @%s", run_id, agent.handle)
+            await _background_timeout(db, run_id, agent_id)
         except muse_direct_client.MuseCancelledError:
             db.rollback()
             logger.info("muse_direct run %s cancelled cleanly for @%s", run_id, agent.handle)

@@ -10,7 +10,8 @@ from typing import Any, Callable
 
 from app.services.muse_direct.cancellation import _active_cancel_event, _begin_cancel_event, _clear_cancel_event
 from app.services.muse_direct.constants import _HATCH_MARKER_RE, PROGRESS_THROTTLE_SECONDS, SILENT_NOTICE_INTERVAL_SECONDS, SILENT_PROGRESS_SECONDS, SILENT_STALL_SECONDS
-from app.services.muse_direct.errors import MuseAuthError, MuseCancelledError, MuseDirectError
+from app.core.config import settings
+from app.services.muse_direct.errors import MuseAuthError, MuseCancelledError, MuseDirectError, MuseTimeoutError
 from app.services.muse_direct.transport import _session
 
 _MEDIA_FOLLOWUP_RE = re.compile(
@@ -80,7 +81,7 @@ def _send_once(agent, params: dict, scope: dict, timeout: float, use_pool: bool)
                     payload = event.get("payload") or {}
                     return str(payload.get("display_text") or payload.get("content") or "").strip()
             time.sleep(0.35)
-    raise MuseDirectError("等待 Meta Muse 回复超时")
+    raise MuseTimeoutError("等待 Meta Muse 回复超时")
 
 class RichReply(str):
     """Backward-compatible string reply that also carries rich metadata."""
@@ -90,7 +91,7 @@ class RichReply(str):
         instance.rich = rich
         return instance
 
-def send_message(agent, text: str, session_id: str | None = None, timeout: float = 120.0,
+def send_message(agent, text: str, session_id: str | None = None, timeout: float | None = None,
                  on_progress: Callable[[str], None] | None = None) -> str:
     """Send through the rich path while preserving the legacy string return."""
     rich = send_message_rich(agent, text, session_id=session_id, timeout=timeout, on_progress=on_progress)
@@ -545,8 +546,11 @@ def _await_rich(gateway, baseline: int, scope: dict, timeout: float,
                 inbox: "_DeltaInbox | None" = None) -> dict:
     """Poll history + live VM browser context until one assistant reply is final."""
     now_wall = time.time()
+    # `timeout` is an idle budget: any new session activity pushes the
+    # deadline out, so a busy long-running agent is never cut off at an
+    # arbitrary wall-clock mark. The absolute cap only guards true hangs.
     deadline = now_wall + max(1.0, timeout)
-    hard_deadline = now_wall + max(timeout, 300.0)
+    hard_deadline = now_wall + max(timeout, settings.muse_reply_max_seconds)
     last_progress = [0.0]
     saw_media_tool = False
     started_at = last_event_at = last_notice_at = last_vm_poll = time.monotonic()
@@ -565,8 +569,7 @@ def _await_rich(gateway, baseline: int, scope: dict, timeout: float,
                 max_seq, last_event_at = seq, time.monotonic()
                 if not saw_media_tool and _event_mentions_media(event):
                     saw_media_tool = True
-                    hard_deadline = max(hard_deadline, now_wall + max(timeout, 600.0))
-                deadline = min(hard_deadline, max(deadline, time.time() + 60.0))
+                deadline = min(hard_deadline, max(deadline, time.time() + timeout))
                 _emit_progress(event, on_progress, last_progress)
             _emit_draft(event, baseline, last_draft, on_progress, last_progress)
             if _is_reply(event, baseline):
@@ -580,7 +583,7 @@ def _await_rich(gateway, baseline: int, scope: dict, timeout: float,
             snap = _browser_progress_snapshot(gateway)
             if snap and snap[0] != last_vm_sig:
                 last_vm_sig, active_site, last_event_at = snap[0], snap[2], now
-                deadline = min(hard_deadline, max(deadline, time.time() + 90.0))
+                deadline = min(hard_deadline, max(deadline, time.time() + timeout))
                 _emit_text(snap[1], on_progress, last_progress)
         last_notice_at = _emit_heartbeat(started_at, last_event_at, last_notice_at, now,
                                          active_site, on_progress, last_progress)
@@ -588,7 +591,7 @@ def _await_rich(gateway, baseline: int, scope: dict, timeout: float,
             raise MuseCancelledError("已手动停止生成")
         if cancel_event is None:
             time.sleep(0.35)
-    raise MuseDirectError("等待 Meta Muse 回复超时")
+    raise MuseTimeoutError("等待 Meta Muse 回复超时")
 
 def _send_rich_once(agent, params: dict, scope: dict, timeout: float, use_pool: bool,
                     on_progress: Callable[[str], None] | None = None) -> dict:
@@ -606,10 +609,12 @@ def _send_rich_once(agent, params: dict, scope: dict, timeout: float, use_pool: 
     finally:
         inbox.close()
 
-def send_message_rich(agent, text: str, session_id: str | None = None, timeout: float = 120.0,
+def send_message_rich(agent, text: str, session_id: str | None = None, timeout: float | None = None,
                       on_progress: Callable[[str], None] | None = None,
                       in_reply_to: str | None = None) -> dict:
     """Send a chat message and return text, option widgets, files, card and seq."""
+    if timeout is None:
+        timeout = settings.muse_reply_idle_timeout_seconds
     params = {"items": [{"type": "text", "text": text}], "node_id": _node_id(), "capabilities": {}}
     if in_reply_to:
         params["in_reply_to"] = in_reply_to
@@ -622,7 +627,7 @@ def send_message_rich(agent, text: str, session_id: str | None = None, timeout: 
         try:
             return _send_rich_once(agent, params, scope, timeout, use_pool=True, on_progress=on_progress)
         except MuseDirectError as err:
-            if isinstance(err, (MuseAuthError, MuseCancelledError)):
+            if isinstance(err, (MuseAuthError, MuseCancelledError, MuseTimeoutError)):
                 raise
             return _send_rich_once(agent, params, scope, timeout, use_pool=False, on_progress=on_progress)
     finally:

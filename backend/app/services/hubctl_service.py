@@ -452,6 +452,14 @@ def cmd_memory_add(args):
     return request("POST", "/api/agent-bridge/channels/%d/memory" % args.channel_id, body=body)
 
 
+def cmd_react(args):
+    return request(
+        "POST",
+        "/api/agent-bridge/channels/%d/messages/%d/reactions" % (args.channel_id, args.message_id),
+        body={"emoji": args.emoji},
+    )
+
+
 def cmd_seen(args):
     return request(
         "POST",
@@ -540,6 +548,11 @@ def add_action_commands(sub):
     parser.add_argument("--content", required=True)
     parser.add_argument("--sources", default="")
     parser.set_defaults(handler=cmd_memory_add)
+    parser = sub.add_parser("react", help="emoji-ack a message without a text reply")
+    parser.add_argument("channel_id", type=int)
+    parser.add_argument("message_id", type=int)
+    parser.add_argument("--emoji", default="👍")
+    parser.set_defaults(handler=cmd_react)
     parser = sub.add_parser("seen", help="mark channel messages read through an id")
     parser.add_argument("channel_id", type=int)
     parser.add_argument("--to", dest="to", type=int, required=True)
