@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import func, or_, select
 
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 from app.core.config import settings
 from app.core.db import SessionLocal
@@ -31,10 +31,16 @@ async def _try_auto_refresh(agent_id: int) -> bool:
     return await cloud_login_cdp.headless_refresh(agent_id)
 
 def _direct_agents(db) -> list[Agent]:
-    """Return authenticated direct agents that can take queued work."""
+    """Return authenticated direct agents whose queue must be examined.
+
+    Working / waiting-human agents are included on purpose: the dispatcher
+    is the only place that releases a stale running run, and excluding busy
+    agents made that release unreachable, deadlocking their queue forever.
+    _next_queued_run still refuses to start new work while a live run exists.
+    """
     statement = select(Agent).where(
         Agent.transport == "muse_direct",
-        Agent.status.in_(("idle", "thinking")),
+        Agent.status.in_(("idle", "thinking", "working", "waiting_human")),
         Agent.muse_cookie_enc.is_not(None),
     )
     return list(db.scalars(statement).all())
@@ -48,11 +54,20 @@ def _next_queued_run(db, agent_id: int) -> AgentRun | None:
         # A background run past the absolute cap is truly stuck; release the
         # agent instead of blocking its queue forever.
         started = running.started_at or running.created_at
+        if started is not None and started.tzinfo is None:
+            # SQLite hands back naive datetimes; stored values are UTC.
+            started = started.replace(tzinfo=timezone.utc)
         cap = settings.muse_reply_max_seconds + settings.muse_reply_idle_timeout_seconds
         if started is not None and utcnow() - started > timedelta(seconds=cap):
             running.status = "failed"
             running.finished_at = utcnow()
             running.error_detail = "background_run_stale"
+            agent = db.get(Agent, agent_id)
+            if agent is not None and agent.status in ("working", "thinking", "waiting_human"):
+                agent.status = "idle"
+                agent.current_task_id = None
+                agent.current_step = "后台任务超时未回，已释放队列"
+                agent.progress = 0
             db.commit()
         else:
             return None

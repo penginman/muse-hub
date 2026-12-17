@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from app.core.db import SessionLocal, release_connection
 from app.models import Agent, AgentRun, Channel, ChannelMember, Message
+from app.models.base import utcnow
 from app.realtime.hub import manager
 from app.services import bridge_service, context_service, muse_direct_client, notification_service
 from app.services.muse_direct_runtime.approvals import _mark_auth_expired
@@ -176,12 +177,16 @@ def _sync_channel_session_followups(
     db, agent: Agent, channel: Channel, session_id: str, our_node_id: str
 ) -> list[int]:
     """Pull async follow-up messages and screenshots/videos from one channel's side-chat session."""
+    background_run = db.scalar(select(AgentRun).where(
+        AgentRun.agent_id == agent.id, AgentRun.channel_id == channel.id,
+        AgentRun.status == "running", AgentRun.error_detail == "background_timeout",
+    ).limit(1))
     release_connection(db)
     events = muse_direct_client.list_chat_events(agent, session_id=session_id, limit=25)
     max_seq = max((int(ev.get("seq") or 0) for ev in events), default=0)
     key = (agent.id, session_id)
     cursor = _session_seen_seq.get(key, agent.last_seen_seq)
-    if cursor == 0:
+    if cursor == 0 and background_run is None:
         _session_seen_seq[key] = max_seq
         return []
     created: list[int] = []
@@ -195,6 +200,17 @@ def _sync_channel_session_followups(
     _session_seen_seq[key] = max(cursor, max_seq)
     if max_seq > agent.last_seen_seq:
         agent.last_seen_seq = max_seq
+    if created and background_run is not None:
+        # The late final reply just landed: close the background run and
+        # release the agent so its queue can move again.
+        background_run.status = "done"
+        background_run.finished_at = utcnow()
+        background_run.error_detail = None
+        if agent.status in ("working", "thinking", "waiting_human"):
+            agent.status = "idle"
+            agent.current_task_id = None
+            agent.current_step = "回复完成"
+            agent.progress = 100
     return created
 
 def _sync_side_chat_followups(db, agent: Agent, our_node_id: str) -> list[int]:
@@ -210,10 +226,12 @@ def _sync_side_chat_followups(db, agent: Agent, our_node_id: str) -> list[int]:
         sid = (member.meta_session_id or "").strip()
         if not sid or sid == main_sid:
             continue
-        busy = db.scalar(select(AgentRun.id).where(
+        busy = db.scalar(select(AgentRun).where(
             AgentRun.agent_id == agent.id, AgentRun.channel_id == channel.id, AgentRun.status == "running"
         ).limit(1))
-        if busy is not None:
+        # A live run owns its reply; a background-timeout run has no waiter
+        # left, so this sync is the only path that can deliver its reply.
+        if busy is not None and busy.error_detail != "background_timeout":
             continue
         try:
             created.extend(_sync_channel_session_followups(db, agent, channel, sid, our_node_id))
@@ -227,9 +245,10 @@ def _proactive_agent(agent_id: int) -> tuple[bool, list[int]]:
     """Collect one idle agent's side-chat async follow-ups and main-session proactive pushes."""
     with SessionLocal() as db:
         agent = db.get(Agent, agent_id)
-        if agent is None or agent.status in ("working", "thinking"):
+        if agent is None:
             return False, []
         was_auth_expired = agent.status == "auth_expired"
+        was_busy = agent.status in ("working", "thinking")
         our_node_id = _safe_node_id()
         created: list[int] = []
         try:
@@ -237,6 +256,12 @@ def _proactive_agent(agent_id: int) -> tuple[bool, list[int]]:
         except muse_direct_client.MuseAuthError:
             _mark_auth_expired(db, agent, "Muse Cookie 已失效，主动推送失败")
             return True, []
+        if was_busy:
+            # Busy agents only get background-run reconciliation above;
+            # main-session proactive pushes wait until they are idle so a
+            # live reply is never delivered twice.
+            db.commit()
+            return False, created
         channel = _proactive_channel(db, agent)
         if channel is not None:
             created.extend(_sync_main_proactive(db, agent, channel, our_node_id))
@@ -294,7 +319,7 @@ async def sync_proactive_pushes_once() -> int:
             agent = db.get(Agent, agent_id)
             if agent is None:
                 continue
-            if auth_changed:
+            if auth_changed or message_ids:
                 await bridge_service.broadcast_agent_status(db, agent)
             for message_id in message_ids:
                 message = db.get(Message, message_id)
