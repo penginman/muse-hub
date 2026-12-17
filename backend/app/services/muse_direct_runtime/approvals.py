@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from app.core.db import SessionLocal, release_connection
-from app.models import Agent, Channel, InteractionRequest, Message
+from app.models import Agent, AgentRun, Channel, InteractionRequest, Message
 from app.models.base import utcnow
 from app.realtime.hub import manager
 from app.services import bridge_service, context_service, muse_direct_client, notification_service
@@ -153,6 +153,33 @@ def sync_agent_approvals(db, agent: Agent) -> list[InteractionRequest]:
         return []
     channel = _agent_channel(db, agent)
     created = []
+    # Reconcile cards resolved outside Hub (e.g. approved in the Muse app):
+    # a pending card that vanished from Sentinel is no longer pending, and
+    # the agent must not stay waiting_human forever.
+    pending_ids = {str(row.get("id") or "") for row in rows}
+    stale_cards = list(db.scalars(select(InteractionRequest).where(
+        InteractionRequest.agent_id == agent.id,
+        InteractionRequest.kind == "muse_native_approval",
+        InteractionRequest.status == "pending",
+    )).all())
+    resolved_externally = False
+    for card in stale_cards:
+        if card.external_approval_id and card.external_approval_id not in pending_ids:
+            card.status = "expired"
+            card.decision_note = "已在 Muse 外部处理，不再待审批"
+            card.resolved_by = "external"
+            card.resolved_at = utcnow()
+            resolved_externally = True
+    if resolved_externally and agent.status == "waiting_human":
+        still_pending = any(
+            card.status == "pending" for card in stale_cards
+        ) or bool(pending_ids)
+        if not still_pending:
+            running = db.scalar(select(AgentRun.id).where(
+                AgentRun.agent_id == agent.id, AgentRun.status == "running"
+            ).limit(1))
+            agent.status = "working" if running is not None else "idle"
+            agent.current_step = "审批已处理，继续执行" if running is not None else "审批已处理"
     for row in rows:
         external_id = str(row.get("id") or "")
         if not external_id or channel is None:
@@ -187,16 +214,17 @@ def sync_agent_approvals(db, agent: Agent) -> list[InteractionRequest]:
     db.commit()
     return created
 
-def _sync_agent_in_thread(agent_id: int) -> tuple[bool, list[int]]:
+def _sync_agent_in_thread(agent_id: int) -> tuple[bool, list[int], bool]:
     """Run blocking Sentinel poll for one agent in a worker thread with its own session."""
     with SessionLocal() as db:
         agent = db.get(Agent, agent_id)
         if agent is None:
-            return False, []
+            return False, [], False
         was_auth_expired = agent.status == "auth_expired"
+        status_before = agent.status
         created = sync_agent_approvals(db, agent)
         auth_changed = agent.status == "auth_expired" and not was_auth_expired
-        return auth_changed, [item.id for item in created]
+        return auth_changed, [item.id for item in created], agent.status != status_before
 
 async def sync_approvals_once() -> int:
     """Poll every direct agent without blocking the asyncio event loop."""
@@ -208,16 +236,16 @@ async def sync_approvals_once() -> int:
     for idx, agent_id in enumerate(agent_ids):
         if idx > 0:
             await asyncio.sleep(0.4)
-        auth_changed, created_ids = await asyncio.to_thread(_sync_agent_in_thread, agent_id)
+        auth_changed, created_ids, status_changed = await asyncio.to_thread(_sync_agent_in_thread, agent_id)
         if auth_changed and await _try_auto_refresh(agent_id):
             continue
-        if not auth_changed and not created_ids:
+        if not auth_changed and not created_ids and not status_changed:
             continue
         with SessionLocal() as db:
             agent = db.get(Agent, agent_id)
             if agent is None:
                 continue
-            if auth_changed:
+            if auth_changed or status_changed:
                 await bridge_service.broadcast_agent_status(db, agent)
             for interaction_id in created_ids:
                 interaction = db.get(InteractionRequest, interaction_id)
