@@ -8,7 +8,7 @@ import ComposerRecordingBanner from './ComposerRecordingBanner.vue'
 import { mediaApi } from '@/api/media'
 import { ApiError } from '@/api/client'
 import type { AgentOut, ChannelOut, MessageAttachment, MessageOut } from '@/types/muse'
-import { mentionQuery, mentionCandidatesFor, slashQuery, slashCandidatesFor, type SlashCommand } from '@/utils/chatComposer'
+import { applyMentionSelection, mentionQuery, mentionCandidatesFor, slashQuery, slashCandidatesFor, type SlashCommand } from '@/utils/chatComposer'
 import { useFileDropUpload } from '@/composables/useFileDropUpload'
 const props = defineProps<{
   channel: ChannelOut | null
@@ -60,7 +60,7 @@ const mentionCandidates = computed(() => mentionCandidatesFor(props.channelMembe
 const slashMatch = computed(() => slashQuery(draft.value))
 const slashCandidates = computed(() => slashCandidatesFor(slashMatch.value))
 watch(draft, (value) => {
-  mentionOpen.value = props.channel?.channel_type === 'group' && /(?:^|\s)@([a-zA-Z0-9_-]*)$/.test(value)
+  mentionOpen.value = props.channel?.channel_type === 'group' && mentionMatch.value !== null
   slashOpen.value = /^\/([a-z]*)$/i.test(value)
   mentionIndex.value = 0
   slashIndex.value = 0
@@ -89,7 +89,7 @@ function startMention() {
   nextTick(() => { mentionOpen.value = true; mentionIndex.value = 0; inputRef.value?.focus() })
 }
 function chooseMention(member: { handle: string }) {
-  draft.value = draft.value.replace(/@([a-zA-Z0-9_-]*)$/, `@${member.handle} `)
+  draft.value = applyMentionSelection(draft.value, member.handle)
   mentionOpen.value = false
   nextTick(() => inputRef.value?.focus())
 }
@@ -253,9 +253,10 @@ defineExpose({ insertText, setQuote, uploadFiles })
             {{ member.handle.slice(0, 2).toUpperCase() }}
             <span v-if="member.dotClass" class="absolute -right-0.5 -bottom-0.5 w-2 h-2 rounded-full ring-2 ring-white" :class="member.dotClass" />
           </span>
-          <span class="font-medium text-[#111113] truncate">@{{ member.handle }}</span>
+          <span class="font-medium text-[#111113] truncate max-w-[96px] shrink-0">{{ member.display_name || member.handle }}</span>
+          <span class="text-[10px] text-[#8A8A93] truncate">@{{ member.handle }}</span>
           <span v-if="member.roleLabel" class="px-1.5 py-0.5 rounded text-[9px] shrink-0" :class="member.roleLabel === $t('chat.0124') ? 'bg-[#EFF4FF] text-[#3370FF] font-medium' : 'bg-[#F4F4F5] text-[#71717A]'">{{ member.roleLabel }}</span>
-          <span class="ml-auto text-[10px] text-[#8A8A93] truncate max-w-[84px]">{{ member.unavailable ? member.statusLabel : member.display_name }}</span>
+          <span v-if="member.unavailable" class="ml-auto text-[10px] text-[#8A8A93] truncate max-w-[84px] shrink-0">{{ member.statusLabel }}</span>
         </button>
         <div v-if="!mentionCandidates.length" class="px-2.5 py-2 text-[11px] text-[#8A8A93]">{{ $t('chat.0125') }}</div>
       </div>

@@ -50,6 +50,28 @@ describe('ChatComposer 输入与多频道隔离', () => {
     wrapper.unmount()
   })
 
+  it('@中文备注可筛选，下拉备注在前、handle 在后，选中插入 handle', async () => {
+    const members = [
+      { id: 1, handle: 'muse-63rw', display_name: '阿枢', role: 'coordinator', status: 'idle', transport: 'muse_direct' },
+      { id: 2, handle: 'muse-26ty', display_name: '阿拓', role: 'worker', status: 'idle', transport: 'muse_direct' },
+      { id: 3, handle: 'muse-2vmj', display_name: '星火', role: 'worker', status: 'idle', transport: 'muse_direct' },
+    ] as AgentOut[]
+    const wrapper = mount(ChatComposer, { props: { channel: channel(1), channelMembers: members } })
+    const textarea = wrapper.get('textarea')
+    await textarea.setValue('@阿')
+    const candidates = wrapper.findAll('button').filter((b) => b.text().includes('@muse-'))
+    expect(candidates.map((b) => b.text())).toHaveLength(2)
+    expect(candidates[0].text().indexOf('阿枢')).toBeLessThan(candidates[0].text().indexOf('@muse-63rw'))
+    await candidates[0].trigger('click')
+    expect(textarea.element.value).toBe('@muse-63rw ')
+
+    await textarea.setValue('@阿枢')
+    expect(wrapper.findAll('button').filter((b) => b.text().includes('@muse-'))).toHaveLength(1)
+    await textarea.setValue('@muse-63rw')
+    expect(wrapper.findAll('button').filter((b) => b.text().includes('@muse-63rw'))).toHaveLength(1)
+    wrapper.unmount()
+  })
+
   it('发送失败保留草稿，超时后提示且可再次发送', async () => {
     vi.useFakeTimers()
     const wrapper = mount(ChatComposer, { props: { channel: channel(1), channelMembers: [agent] } })
