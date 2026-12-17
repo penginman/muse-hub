@@ -1,6 +1,6 @@
 services:
   muse-hub:
-    image: ghcr.io/mengv0320/muse-hub:${MUSE_HUB_TAG:-1.1.17}
+    image: ghcr.io/penginman/muse-hub:${MUSE_HUB_TAG:-latest}
     build:
       context: ..
       dockerfile: deploy/Dockerfile

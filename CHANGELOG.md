@@ -4,6 +4,9 @@
 
 ## 1.1.18
 
+### 修复
+- **数据库连接池耗尽**：等待智能体/LLM 回复、审批与主动推送同步、额度/邀请码读取、附件下载和 Bridge 长轮询期间不再占用 SQLite 连接；连接池改为显式配置（默认 10 + 20 溢出，可用 `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` / `DB_POOL_TIMEOUT_SECONDS` 调整），避免 `QueuePool limit ... reached` 后调度与 Runner 一起卡死。
+
 ### 性能与 Token 优化
 - **极致省 Token（零上下文直发）**：开启 `context_pull_enabled` 时，群聊与私聊消息不再重复附带历史记录、提示栏或个人长期记忆；将「按需调用 `hubctl.py brief <频道ID>` 访问本地 API」写死进 `AGENTS.md` 烧录到 VM。
 - **`@all` / `@mention` 与 `/discuss` 解耦**：普通 `@all` / 多成员提及回归并行直发，不再强行套用顺序圆桌讨论模板或向 Tier 1 写入【讨论沉淀】；仅显式 `/discuss` 进入顺序圆桌讨论，且讨论模板瘦身约 55%。

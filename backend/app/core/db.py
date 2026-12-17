@@ -24,11 +24,19 @@ def _database_url(db_path: str) -> str:
 
 DATABASE_URL = _database_url(settings.db_path)
 
-engine = create_engine(
-    DATABASE_URL,
-    connect_args={"check_same_thread": False},
-    pool_pre_ping=True,
-)
+def _engine_kwargs(database_url: str) -> dict:
+    """Use an explicit QueuePool for file SQLite; in-memory DBs keep their pool."""
+    kwargs = {"connect_args": {"check_same_thread": False}, "pool_pre_ping": True}
+    if database_url != "sqlite:///:memory:":
+        kwargs.update(
+            pool_size=settings.db_pool_size,
+            max_overflow=settings.db_max_overflow,
+            pool_timeout=settings.db_pool_timeout_seconds,
+        )
+    return kwargs
+
+
+engine = create_engine(DATABASE_URL, **_engine_kwargs(DATABASE_URL))
 
 
 @event.listens_for(engine, "connect")
@@ -48,6 +56,16 @@ SessionLocal = sessionmaker(
     autocommit=False,
     expire_on_commit=False,
 )
+
+
+def release_connection(db: Session) -> None:
+    """End the current transaction so its pooled connection returns immediately.
+
+    Call before long network waits (agent replies, upstream polls, downloads).
+    Loaded objects stay usable because sessions use ``expire_on_commit=False``;
+    the next query transparently checks out a fresh connection.
+    """
+    db.commit()
 
 
 def get_db() -> Generator[Session, None, None]:

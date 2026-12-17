@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     enable_passwordless_login: bool = False
 
     db_path: str = "./data/muse.db"
+    db_pool_size: int = Field(default=10, ge=1, le=100)
+    db_max_overflow: int = Field(default=20, ge=0, le=200)
+    db_pool_timeout_seconds: float = Field(default=10.0, ge=1.0, le=120.0)
 
     wb2api_base_url: str = "http://127.0.0.1:7863/v1"
     wb2api_api_key: str = ""

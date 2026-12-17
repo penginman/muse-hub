@@ -9,7 +9,7 @@ import httpx
 from sqlalchemy import or_, select, update
 
 from app.core.config import settings
-from app.core.db import SessionLocal
+from app.core.db import SessionLocal, release_connection
 from app.core.exceptions import ConflictError, ForbiddenError
 from app.core.security import decrypt_secret
 from app.models import Agent, AgentRun, AgentRunStep, ChannelMember, Message, Task
@@ -271,6 +271,7 @@ async def process_run(run_id: int, agent_id: int) -> None:
             discussion = discussion_service.build_turn_block(db, run, trigger)
             if discussion:
                 context = {**context, "discussion_turn": discussion}
+            release_connection(db)  # never hold a pooled connection while waiting on the LLM
             reply = await _call_wb2api(agent, task, context)
             await _finish_success(db, run, agent, task, lease_token, reply)
         except Exception as error:

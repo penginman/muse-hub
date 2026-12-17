@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import select, update
 
-from app.core.db import SessionLocal
+from app.core.db import SessionLocal, release_connection
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from app.models import Agent, AgentRun, ChannelMember, Message, Task
 from app.models.base import utcnow
@@ -144,6 +144,7 @@ async def _finish_success(db, run: AgentRun, agent: Agent, task, lease_token: st
     db.refresh(run)
     if run.status == "cancelled":
         return
+    release_connection(db)  # attachment downloads below must not hold a pooled connection
     rich = _reply_rich(reply)
     text = str(rich.get("text") or "").strip() or "（已收到 Muse 回复）"
     meta = await _rich_reply_meta(agent, rich)
@@ -255,9 +256,11 @@ async def process_run(run_id: int, agent_id: int) -> None:
                 return
             task, lease_token, trigger, context, roster = prepared
             await _broadcast_status(db, agent, task, run)
+            release_connection(db)
             await asyncio.to_thread(_sync_local_pull_cache, agent.id, run.channel_id)
             discussion = discussion_service.build_turn_block(db, run, trigger)
             prompt = _build_prompt(agent, task, trigger, context, roster, discussion=discussion)
+            release_connection(db)  # prompt is built; release before attachment/session network work
             attachments = await asyncio.to_thread(_stage_trigger_attachments, agent, trigger)
             if attachments:
                 prompt = f"{prompt}\n\n【主人附件】\n{attachments}"
