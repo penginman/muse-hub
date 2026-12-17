@@ -5,7 +5,7 @@ import json
 
 from sqlalchemy import select
 
-from app.core.db import SessionLocal
+from app.core.db import SessionLocal, release_connection
 from app.models import Agent, AgentRun, Channel, ChannelMember, Message
 from app.realtime.hub import manager
 from app.services import bridge_service, context_service, muse_direct_client, notification_service
@@ -47,12 +47,14 @@ def _proactive_channel(db, agent: Agent) -> Channel | None:
     return _agent_channel(db, agent)
 
 def _build_proactive_message(
-    agent: Agent, channel: Channel, rich: dict, *, proactive_badge: bool = True
+    agent: Agent, channel: Channel, rich: dict, *, proactive_badge: bool = True, db=None
 ) -> Message | None:
     """Persist one proactive push or async follow-up with its rich metadata."""
     text = str(rich.get("text") or "").strip()
     if not text and not rich.get("files"):
         return None
+    if db is not None and rich.get("files"):
+        release_connection(db)  # attachment downloads must not hold a pooled connection
     attachments = _save_vm_attachments(agent, rich.get("files") or [])
     meta: dict = {"choices": rich.get("choices") or []}
     if proactive_badge:
@@ -114,6 +116,7 @@ def _should_sync_event(event: dict, rich: dict | None) -> bool:
 
 def _sync_scheduled_task_runs(db, agent: Agent, channel: Channel, already_pushed: bool) -> list[int]:
     """Catch scheduled Meta task completions even when Muse writes to a sub-session."""
+    release_connection(db)
     try:
         runs = muse_direct_client.list_recent_scheduled_runs(agent, limit=8)
     except Exception:  # noqa: BLE001 - best-effort safety net
@@ -173,6 +176,7 @@ def _sync_channel_session_followups(
     db, agent: Agent, channel: Channel, session_id: str, our_node_id: str
 ) -> list[int]:
     """Pull async follow-up messages and screenshots/videos from one channel's side-chat session."""
+    release_connection(db)
     events = muse_direct_client.list_chat_events(agent, session_id=session_id, limit=25)
     max_seq = max((int(ev.get("seq") or 0) for ev in events), default=0)
     key = (agent.id, session_id)
@@ -182,7 +186,7 @@ def _sync_channel_session_followups(
         return []
     created: list[int] = []
     for rich in _collect_sync_rich_items(events, cursor, our_node_id):
-        message = _build_proactive_message(agent, channel, rich, proactive_badge=False)
+        message = _build_proactive_message(agent, channel, rich, proactive_badge=False, db=db)
         if message is None:
             continue
         db.add(message)
@@ -242,6 +246,7 @@ def _proactive_agent(agent_id: int) -> tuple[bool, list[int]]:
 
 def _sync_main_proactive(db, agent: Agent, channel: Channel, our_node_id: str) -> list[int]:
     """Poll the agent's primary/configured Meta session for unsolicited pushes and cron runs."""
+    release_connection(db)
     try:
         events = muse_direct_client.list_chat_events(
             agent, session_id=agent.muse_session_id or None, limit=30
@@ -258,7 +263,7 @@ def _sync_main_proactive(db, agent: Agent, channel: Channel, our_node_id: str) -
         return []
     created: list[int] = []
     for rich in _collect_sync_rich_items(events, agent.last_seen_seq, our_node_id):
-        message = _build_proactive_message(agent, channel, rich, proactive_badge=True)
+        message = _build_proactive_message(agent, channel, rich, proactive_badge=True, db=db)
         if message is None:
             continue
         db.add(message)

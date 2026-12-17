@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
-from app.core.db import SessionLocal
+from app.core.db import SessionLocal, release_connection
 from app.models import Agent, Channel, InteractionRequest, Message
 from app.models.base import utcnow
 from app.realtime.hub import manager
@@ -124,10 +124,25 @@ def _mark_auth_expired(db, agent: Agent, detail: str) -> None:
             "auth_expired", f"@{agent.handle} 登录已失效", detail[:500]
         )
 
+def _decide_yolo(db, agent: Agent, external_id: str, choice: str, kwargs: dict) -> str:
+    """Apply one YOLO approval without holding a pooled DB connection."""
+    release_connection(db)
+    try:
+        muse_direct_client.decide_approval(agent, external_id, choice, **kwargs)
+    except muse_direct_client.MuseAuthError:
+        _mark_auth_expired(db, agent, "Muse Cookie 已失效，YOLO 审批失败")
+        return "auth_expired"
+    except Exception as error:  # noqa: BLE001
+        logger.warning("yolo decide failed for %s: %s", external_id, error)
+        return "error"
+    return "ok"
+
+
 def sync_agent_approvals(db, agent: Agent) -> list[InteractionRequest]:
     """Synchronize one agent's Sentinel approvals, deduplicating by external id."""
     if agent.status == "auth_expired" or not agent.muse_cookie_enc:
         return []
+    release_connection(db)
     try:
         rows = muse_direct_client.list_pending_approvals(agent)
     except muse_direct_client.MuseAuthError:
@@ -154,13 +169,10 @@ def sync_agent_approvals(db, agent: Agent) -> list[InteractionRequest]:
             choice = _yolo_choice(row)
             scope = _yolo_scope(row, choice)
             kwargs = {"always_scope": scope} if scope else {}
-            try:
-                muse_direct_client.decide_approval(agent, external_id, choice, **kwargs)
-            except muse_direct_client.MuseAuthError:
-                _mark_auth_expired(db, agent, "Muse Cookie 已失效，YOLO 审批失败")
+            outcome = _decide_yolo(db, agent, external_id, choice, kwargs)
+            if outcome == "auth_expired":
                 break
-            except Exception as error:  # noqa: BLE001
-                logger.warning("yolo decide failed for %s: %s", external_id, error)
+            if outcome != "ok":
                 continue
             created.append(_new_native_card(
                 db, agent, row, channel, status="approved", decision_choice=choice,

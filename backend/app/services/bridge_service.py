@@ -266,6 +266,7 @@ async def poll(db: Session, agent: Agent, timeout: float, limit: int = 10) -> di
         remaining = deadline - asyncio.get_running_loop().time()
         if remaining <= 0:
             return {"items": [], "runs": [], "interactions": [], "secrets": [], "timeout": True}
+        db.rollback()  # release the pooled connection while long-polling
         await asyncio.sleep(min(0.25, remaining))
 
 

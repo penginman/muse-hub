@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.db import SessionLocal
+from app.core.db import SessionLocal, release_connection
 from app.core.exceptions import AppError, ConflictError, NotFoundError, UnauthorizedError
 from app.core.security import encrypt_secret, generate_agent_token, hash_agent_token
 from app.models import Agent, Channel, ChannelMember
@@ -214,6 +214,7 @@ def get_muse_quota(db: Session, agent_id: int) -> dict:
     agent = get_agent(db, agent_id)
     if agent.transport != "muse_direct" or not agent.muse_cookie_enc:
         raise ConflictError("仅支持已登录的 Muse 直连 Agent")
+    release_connection(db)
     try:
         subscription = muse_direct_client.fetch_subscription(agent)
     except muse_direct_client.MuseAuthError as exc:
@@ -277,6 +278,7 @@ def get_muse_invite(db: Session, agent_id: int, generate: bool = False) -> dict:
     agent = get_agent(db, agent_id)
     if agent.transport != "muse_direct" or not agent.muse_cookie_enc:
         raise ConflictError("仅支持已登录的 Muse 直连 Agent")
+    release_connection(db)
     try:
         invite = muse_direct_client.fetch_invite(agent, generate=generate)
     except muse_direct_client.MuseAuthError as exc:
