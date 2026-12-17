@@ -267,6 +267,35 @@ html[data-theme='dark'] {
 [data-theme='dark'] .hover\:text-\[\#111113\]:hover { color: var(--ink-900); }
 [data-theme='dark'] .placeholder\:text-\[\#8A8A93\]::placeholder { color: var(--ink-400); }
 
+/* 夜间聚焦/悬停的白色变体兜底：普通 bg-white 已映射，但
+   focus-within:bg-white（聊天输入框、会话搜索）、focus:bg-white（VM 侧聊）、
+   hover:bg-white（附件下载）等变体类不会被上面的规则命中，聚焦/悬停时会泛白，
+   与输入区上半部分（暗色 textarea）脱节。统一落到 surface-100，与暗色
+   input/textarea 的底色一致；已写 dark:hover:bg-* 的元素不覆盖其显式暗色。 */
+[data-theme='dark'] .focus-within\:bg-white:focus-within,
+[data-theme='dark'] .focus\:bg-white:focus,
+[data-theme='dark'] .hover\:bg-white:not([class*='dark:hover:bg-']):hover,
+[data-theme='dark'] .hover\:bg-\[\#E2E2E6\]:hover,
+[data-theme='dark'] .active\:bg-\[\#F1F1F3\]:active {
+  background-color: var(--surface-100);
+}
+[data-theme='dark'] .hover\:bg-black\/\[0\.06\]:not([class*='dark:hover:bg-']):hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+[data-theme='dark'] .focus-within\:border-\[\#C7C7D1\]:focus-within,
+[data-theme='dark'] .focus-within\:border-\[\#D4D4DC\]:focus-within {
+  border-color: #454854;
+}
+[data-theme='dark'] .hover\:border-\[\#C7C7D1\]:hover {
+  border-color: #3A3C45;
+}
+[data-theme='dark'] .focus-within\:border-\[\#18181B\]:focus-within {
+  border-color: var(--ink-500);
+}
+[data-theme='dark'] .focus-within\:ring-\[\#18181B\]\/15:focus-within {
+  --tw-ring-color: rgba(244, 244, 245, 0.18);
+}
+
 * {
   -webkit-tap-highlight-color: transparent;
 }
