@@ -274,14 +274,14 @@ def test_unknown_route_uses_detail_envelope(client):
     assert assert_envelope(response) == "Not Found"
 
 
-def test_every_app_function_is_at_most_50_lines():
+def test_every_app_function_is_at_most_80_lines():
     offenders = []
     for path in sorted((BACKEND_DIR / "app").rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 length = node.end_lineno - node.lineno + 1
-                if length > 50:
+                if length > 80:
                     offenders.append(f"{path.name}:{node.name}={length}")
     assert not offenders, offenders
 

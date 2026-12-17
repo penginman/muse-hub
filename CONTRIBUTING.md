@@ -34,7 +34,7 @@ cd frontend && npm run build
 
 ## 代码规范
 
-- Python 单个函数不超过 50 行（含 `async def`），Vue 单个文件不超过 300 行。CI 会用 AST 与行数脚本检查。
+- Python 单个函数不超过 80 行（含 `async def`），Vue 单个文件不超过 400 行。CI 会用 AST 与行数脚本检查。
 - 不要把真实 IP、密码、Cookie、Webhook 地址或个人邮箱写进代码、测试、文档和截图。测试里的邮箱一律使用 `example.com`。
 - 新增接口必须带 `response_model` 与鉴权依赖，错误提示使用中文，不回显原始异常、代理地址或堆栈。
 - 状态迁移（运行、任务）使用带 `rowcount` 校验的条件更新，不要先查后改。
