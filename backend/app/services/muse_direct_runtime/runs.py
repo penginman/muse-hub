@@ -375,7 +375,6 @@ async def process_run(run_id: int, agent_id: int) -> None:
             await _finish_success(db, run, agent, task, lease_token, reply)
         except muse_direct_client.MuseTimeoutError:
             db.rollback()
-            logger.warning("muse_direct run %s still working in background for @%s", run_id, agent.handle)
             await _background_timeout(db, run_id, agent_id)
         except muse_direct_client.MuseCancelledError:
             db.rollback()
