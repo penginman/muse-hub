@@ -1,5 +1,6 @@
 """Prompt assembly and channel context formatting."""
 
+import hashlib
 import json
 from types import SimpleNamespace
 
@@ -100,19 +101,31 @@ def _active_task_count(context: dict) -> int:
     return sum(1 for task in context.get("tier2", []) if task.get("status") in ACTIVE_TASK_STATUSES)
 
 
-def _format_recent(context: dict, trigger_id: int | None, agent_id: int | None = None) -> str:
-    """Format active summary, pinned rules and delta unread group messages."""
-    lines: list[str] = []
-    summary = str((context.get("summary") or {}).get("content") or "").strip()
-    if summary:
-        lines.append(f"【频道阶段摘要】\n{summary[:1600]}")
-    tier1 = _pinned_rules(context)
-    if tier1:
-        lines.append("【频道长期规则】\n" + "\n".join(f"- {c[:200]}" for c in tier1))
+def _delta_peer_block(context: dict, trigger_id: int | None, agent_id: int | None) -> str:
+    """Format only peer messages this agent has not seen in its own session."""
     missed = _delta_peer_messages(context, agent_id, trigger_id)
-    if missed:
-        chat_lines = [f"{m.get('sender_name')}: {str(m.get('content'))[:180]}" for m in missed]
-        lines.append("【期间队友新消息】\n" + "\n".join(chat_lines))
+    if not missed:
+        return ""
+    chat_lines = [f"{m.get('sender_name')}: {str(m.get('content'))[:180]}" for m in missed]
+    return "【期间队友新消息】\n" + "\n".join(chat_lines)
+
+
+def _format_recent(
+    context: dict, trigger_id: int | None, agent_id: int | None = None,
+    *, bootstrap_level: str = "full",
+) -> str:
+    """Format summary/pinned rules on bootstrap, plus delta unread group messages."""
+    lines: list[str] = []
+    if bootstrap_level != "none":
+        summary = str((context.get("summary") or {}).get("content") or "").strip()
+        if summary:
+            lines.append(f"【频道阶段摘要】\n{summary[:1600]}")
+        tier1 = _pinned_rules(context)
+        if tier1:
+            lines.append("【频道长期规则】\n" + "\n".join(f"- {c[:200]}" for c in tier1))
+    delta = _delta_peer_block(context, trigger_id, agent_id)
+    if delta:
+        lines.append(delta)
     return "\n\n".join(lines)
 
 
@@ -149,17 +162,22 @@ def _context_pull_block(context: dict, agent_id: int | None = None, trigger_id: 
     return f"[{' '.join(parts)} | hubctl.py brief {channel_id}]"
 
 
-def _synced_context_blocks(context: dict, trigger_id: int | None, agent_id: int) -> list[str]:
-    """Send zero per-message context in pull mode; agents query hubctl API per AGENTS.md/SOUL.md."""
+def _synced_context_blocks(
+    context: dict, trigger_id: int | None, agent_id: int, *, bootstrap_level: str = "full"
+) -> list[str]:
+    """Bootstrap once per session; later messages carry only unseen peer deltas."""
     if settings.context_pull_enabled:
         return []
     blocks: list[str] = []
-    recent = _format_recent(context, trigger_id, agent_id)
+    recent = _format_recent(
+        context, trigger_id, agent_id, bootstrap_level=bootstrap_level
+    )
     if recent:
         blocks.append(recent)
-    window = _recent_messages_block(context, trigger_id)
-    if window:
-        blocks.append(window)
+    if bootstrap_level == "full":
+        window = _recent_messages_block(context, trigger_id)
+        if window:
+            blocks.append(window)
     return blocks
 
 
@@ -173,6 +191,30 @@ DEFAULT_TEAM_RULES = (
     "6. 定时任务与频道边界：定时提醒与巡检完成后精炼回报结果，不刷屏、不打扰无关频道。\n"
     "7. 按需访问本地 API（强制规则）：群聊消息格式为 [#频道名·频道ID] 发送者：内容，系统绝不在每条消息中重复塞历史上下文或长期记忆以节省 Token。凡涉及队友发言、未读群聊、任务状态或历史决议，必须主动运行 `python your_files/.hub/hubctl.py brief <频道ID>`（或 `unread`/`memory`）访问本地 API 核实后再答，严禁凭空猜测或编造；结论拍板后提炼 2~5 行写入 MEMORY.md；修改 SOUL.md / AGENTS.md 请调用 `hubctl.py propose-soul` 提交提案。"
 )
+
+
+def _bootstrap_hash(agent: Agent, context: dict | None, roster: str = "") -> str:
+    """Fingerprint static rules and dynamic context separately as ``static:dynamic``."""
+    context = context or {}
+    summary = str((context.get("summary") or {}).get("content") or "").strip()[:1600]
+    static_payload = {
+        "identity": [agent.handle, agent.display_name, agent.role],
+        "rules": DEFAULT_TEAM_RULES,
+        "system_prompt": (agent.system_prompt or "").strip(),
+        "channel_type": context.get("channel_type") or "",
+        "channel_name": context.get("channel_name") or "",
+    }
+    dynamic_payload = {
+        "personal_memory": _personal_memory_block(context),
+        "roster": roster,
+        "summary": summary,
+        "pinned_rules": _pinned_rules(context),
+    }
+    hashes = []
+    for payload in (static_payload, dynamic_payload):
+        raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+        hashes.append(hashlib.sha256(raw.encode("utf-8")).hexdigest())
+    return ":".join(hashes)
 
 
 def _channel_name(trigger: Message | None, context: dict) -> str:
@@ -221,36 +263,52 @@ def _task_prompt(task) -> str:
     return prompt[:20000]
 
 
-def _build_prompt(
-    agent: Agent, task, trigger: Message | None, context: dict | None = None,
-    roster: str = "", channel_type: str | None = None, discussion: str = "",
-) -> str:
-    """Compose a slim delta prompt when persona lives in VM files, or full fallback otherwise."""
-    ch_type = channel_type or (context or {}).get("channel_type") or "group"
-    is_direct = agent.transport == "muse_direct"
-    synced = is_direct and getattr(agent, "persona_synced_at", None) is not None
-    pull = settings.context_pull_enabled and is_direct and ch_type == "group" and task.id is None
-    personal = "" if (synced and settings.context_pull_enabled) else _personal_memory_block(context or {})
-    if synced or pull:
-        if task.id is not None:
-            prompt = _task_prompt(task)
-            return f"{prompt}\n\n{personal}"[:20000] if personal else prompt
-        if ch_type == "dm":
-            prompt = str(trigger.content if trigger is not None else "")[:20000]
-            return f"{prompt}\n\n{personal}"[:20000] if personal else prompt
-        base = _synced_group_prompt(agent, trigger, context or {})
-        blocks = [base, *_synced_context_blocks(context or {}, trigger.id if trigger else None, agent.id)]
-        if pull and not synced and (agent.system_prompt or "").strip():
-            blocks.insert(1, f"【你的专属职责】你是 @{agent.handle}（{agent.display_name}）。\n{agent.system_prompt.strip()}")
-        if discussion:
-            blocks.append(discussion)
-        if personal:
-            blocks.append(personal)
-        return "\n\n".join(blocks)[:20000]
-    recent_block = _format_recent(context, trigger.id if trigger else None, agent.id) if context else ""
+def _synced_prompt(agent, task, trigger, context, roster, discussion, personal, ch_type, level, synced, pull):
+    """Prompt for synced/pull agents: envelope plus bootstrap/update blocks only."""
+    if task.id is not None:
+        prompt = _task_prompt(task)
+        return f"{prompt}\n\n{personal}"[:20000] if personal else prompt
+    if ch_type == "dm":
+        prompt = str(trigger.content if trigger is not None else "")[:20000]
+        return f"{prompt}\n\n{personal}"[:20000] if personal else prompt
+    base = _synced_group_prompt(agent, trigger, context or {})
+    blocks = [base, *_synced_context_blocks(
+        context or {}, trigger.id if trigger else None, agent.id, bootstrap_level=level,
+    )]
+    if level == "full" and pull and not synced and (agent.system_prompt or "").strip():
+        blocks.insert(1, f"【你的专属职责】你是 @{agent.handle}（{agent.display_name}）。\n{agent.system_prompt.strip()}")
+    if discussion:
+        blocks.append(discussion)
+    if roster and level != "none":
+        blocks.append(f"【本频道成员】{roster}")
+    if personal:
+        blocks.append(personal)
+    return "\n\n".join(blocks)[:20000]
+
+
+def _fallback_prompt(agent, task, trigger, context, roster, discussion, personal, ch_type, level):
+    """Full rules on bootstrap; later only envelope, dynamic updates and deltas."""
+    recent = _format_recent(
+        context, trigger.id if trigger else None, agent.id, bootstrap_level=level
+    ) if context else ""
     sender = trigger.sender_name if trigger is not None else "主人"
     body = trigger.content if trigger is not None else ""
-    parts: list[str] = [
+    if level != "full":
+        parts = [body] if ch_type == "dm" and task.id is None else (
+            [_synced_group_prompt(agent, trigger, context or {})] if task.id is None else []
+        )
+        if discussion:
+            parts.append(discussion)
+        if level == "context" and personal:
+            parts.append(personal)
+        if level == "context" and roster:
+            parts.append(f"【本频道成员】{roster}")
+        if recent:
+            parts.append(recent)
+        if task.id is not None:
+            parts.append(_task_prompt(task))
+        return "\n\n".join(part for part in parts if part)[:20000]
+    parts = [
         f"你是 Muse Hub 多智能体群聊中的成员 @{agent.handle}（名称：{agent.display_name}，角色：{agent.role}）。",
         DEFAULT_TEAM_RULES,
     ]
@@ -262,13 +320,34 @@ def _build_prompt(
         parts.append(personal)
     if roster:
         parts.append(f"【本频道成员】{roster}")
-    if recent_block:
-        parts.append(recent_block)
-    if task.id is not None:
-        parts.append(_task_prompt(task))
-    else:
-        parts.append(f"【当前待回复消息】{sender}：{body}")
+    if recent:
+        parts.append(recent)
+    parts.append(_task_prompt(task) if task.id is not None else f"【当前待回复消息】{sender}：{body}")
     return "\n\n".join(parts)[:20000]
+
+
+def _build_prompt(
+    agent: Agent, task, trigger: Message | None, context: dict | None = None,
+    roster: str = "", channel_type: str | None = None, discussion: str = "",
+    bootstrap_level: str = "full",
+) -> str:
+    """Compose a full bootstrap once per session, then only the message plus deltas."""
+    ch_type = channel_type or (context or {}).get("channel_type") or "group"
+    is_direct = agent.transport == "muse_direct"
+    synced = is_direct and getattr(agent, "persona_synced_at", None) is not None
+    pull = settings.context_pull_enabled and is_direct and ch_type == "group" and task.id is None
+    personal = "" if (synced and settings.context_pull_enabled) else _personal_memory_block(context or {})
+    if bootstrap_level == "none":
+        personal = ""
+    if synced or pull:
+        return _synced_prompt(
+            agent, task, trigger, context, roster, discussion, personal,
+            ch_type, bootstrap_level, synced, pull,
+        )
+    return _fallback_prompt(
+        agent, task, trigger, context, roster, discussion, personal,
+        ch_type, bootstrap_level,
+    )
 
 
 __all__ = [
@@ -282,5 +361,6 @@ __all__ = [
     "_recent_messages_block",
     "_personal_memory_block",
     "DEFAULT_TEAM_RULES",
+    "_bootstrap_hash",
     "_build_prompt",
 ]
