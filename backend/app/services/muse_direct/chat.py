@@ -553,9 +553,7 @@ def _await_rich(gateway, baseline: int, scope: dict, timeout: float,
                 inbox: "_DeltaInbox | None" = None) -> dict:
     """Poll history + live VM browser context until one assistant reply is final."""
     now_wall = time.time()
-    # `timeout` is an idle budget: any new session activity pushes the
-    # deadline out, so a busy long-running agent is never cut off at an
-    # arbitrary wall-clock mark. The absolute cap only guards true hangs.
+    # Idle budget: activity pushes the deadline out; cap guards true hangs.
     deadline = now_wall + max(1.0, timeout)
     hard_deadline = now_wall + max(timeout, settings.muse_reply_max_seconds)
     last_progress = [0.0]
