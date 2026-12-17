@@ -14,12 +14,14 @@ from app.models.settings import AppSetting
 from app.models.runs import AgentRun, AgentRunStep
 from app.models.task_events import TaskEvent
 from app.models.tasks import Task
+from app.models.threads import AgentSessionBinding, Thread
 from app.models.users import User
 
 __all__ = [
     "Agent",
     "AgentRun",
     "AgentRunStep",
+    "AgentSessionBinding",
     "AppSetting",
     "Base",
     "Channel",
@@ -33,6 +35,7 @@ __all__ = [
     "ScheduledJob",
     "Task",
     "TaskEvent",
+    "Thread",
     "User",
     "utcnow",
 ]

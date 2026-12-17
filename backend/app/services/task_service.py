@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.db import SessionLocal
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from app.models import (
-    Agent, AgentRun, AgentRunStep, Channel, ChannelMember, Message, Task, TaskEvent, User,
+    Agent, AgentRun, AgentRunStep, Channel, ChannelMember, Message, Task, TaskEvent, Thread, User,
 )
 from app.models.base import utcnow
 from app.schemas.task import TaskCreate, TaskReviewRequest, TaskUpdate
@@ -92,6 +92,8 @@ def task_to_dict(
     return {
         "id": task.id,
         "channel_id": task.channel_id,
+        "thread_id": task.thread_id,
+        "source_message_id": task.source_message_id,
         "parent_task_id": task.parent_task_id,
         "depends_on_task_id": task.depends_on_task_id,
         "title": task.title,
@@ -255,6 +257,7 @@ def _publish_task_card(
     mentions = [assignee.handle] if assignee else []
     card = Message(
         channel_id=channel.id,
+        thread_id=task.thread_id,
         sender_type="human",
         sender_id=creator.id,
         sender_name=creator.username,
@@ -285,9 +288,14 @@ def create_task(
     if assignee is not None:
         _ensure_member(db, channel, assignee)
     parent = _validate_dependency(db, payload.channel_id, payload.depends_on_task_id)
+    _validate_task_links(db, payload)
     task = _build_task(payload, creator, assignee)
     db.add(task)
     db.flush()
+    if task.thread_id is not None:
+        thread = db.get(Thread, task.thread_id)
+        if thread is not None and thread.task_id is None:
+            thread.task_id = task.id
     record_event(db, task.id, "created", creator.username, {
         "assignee_agent_id": task.assignee_agent_id,
         "required_tags": payload.required_tags,
@@ -308,10 +316,24 @@ def create_task(
     return task, card, runs, True
 
 
+def _validate_task_links(db: Session, payload: TaskCreate) -> None:
+    """Thread and source message must belong to the task channel."""
+    if payload.thread_id is not None:
+        thread = db.get(Thread, payload.thread_id)
+        if thread is None or thread.channel_id != payload.channel_id:
+            raise ConflictError("话题串不在本频道")
+    if payload.source_message_id is not None:
+        source = db.get(Message, payload.source_message_id)
+        if source is None or source.channel_id != payload.channel_id:
+            raise ConflictError("来源消息不在本频道")
+
+
 def _build_task(payload: TaskCreate, creator: User, assignee: Agent | None) -> Task:
     """Build a task row from a validated create payload."""
     return Task(
         channel_id=payload.channel_id,
+        thread_id=payload.thread_id,
+        source_message_id=payload.source_message_id,
         title=payload.title,
         instruction=payload.instruction,
         expected_output=payload.expected_output,

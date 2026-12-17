@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from sqlalchemy import select
 
 from app.core.db import SessionLocal
-from app.models import Agent, AgentRun, Channel, ChannelMember, Message
+from app.models import Agent, AgentRun, AgentSessionBinding, Channel, ChannelMember, Message
 from app.services import muse_direct_client, muse_direct_runner
 
 
@@ -220,6 +220,13 @@ def test_after_id_filter_and_message_delete(client, admin_headers):
     assert [item["id"] for item in remaining["items"]] == [first_id]
 
 
+def _clear_bindings(db, channel_id):
+    for binding in db.scalars(select(AgentSessionBinding).where(
+        AgentSessionBinding.channel_id == channel_id
+    )).all():
+        binding.meta_session_id = None
+
+
 def test_dm_uses_isolated_session_and_falls_back_when_creation_fails(client, admin_headers, agent_factory, monkeypatch):
     agent = _direct(agent_factory, f"session-{uuid.uuid4().hex[:6]}")
     with SessionLocal() as db:
@@ -255,6 +262,7 @@ def test_dm_uses_isolated_session_and_falls_back_when_creation_fails(client, adm
             ChannelMember.channel_id == channel_id, ChannelMember.agent_id == agent["id"]
         ))
         member.meta_session_id = None
+        _clear_bindings(db, channel_id)
         second_trigger = Message(
             channel_id=channel_id, sender_type="human", sender_name="admin", msg_type="chat",
             content="再次私聊", mentions_json="[]", hop_count=0,

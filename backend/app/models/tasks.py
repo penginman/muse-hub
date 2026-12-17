@@ -32,6 +32,10 @@ class Task(IdMixin, CreatedAtMixin, Base):
     channel_id: Mapped[int] = mapped_column(
         ForeignKey("channels.id", ondelete="CASCADE"), nullable=False
     )
+    thread_id: Mapped[int | None] = mapped_column(Integer, index=True, nullable=True)
+    source_message_id: Mapped[int | None] = mapped_column(
+        ForeignKey("messages.id", ondelete="SET NULL"), nullable=True
+    )
     parent_task_id: Mapped[int | None] = mapped_column(
         ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True
     )

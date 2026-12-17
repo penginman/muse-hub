@@ -13,7 +13,7 @@ from app.models import Agent, AgentRun, ChannelMember, Message, Task
 from app.models.base import utcnow
 from app.realtime.hub import manager
 from app.schemas.bridge import AgentMessageIn, TaskCompleteIn
-from app.services import bridge_service, context_service, discussion_service, error_text, hubctl_service, muse_direct_client, notification_service, task_service
+from app.services import bridge_service, context_service, discussion_service, error_text, hubctl_service, muse_direct_client, notification_service, session_binding_service, task_service
 from app.services.muse_direct_runtime.attachments import _save_vm_attachments, _stage_trigger_attachments, sniff_reply_vm_files
 from app.services.muse_direct_runtime.helpers import _add_step, _ensure_channel_session, _ensure_member, _progress_callback, _reply_rich, _send_direct
 from app.services.muse_direct_runtime.prompting import _bootstrap_hash, _build_prompt, _channel_roster
@@ -67,14 +67,14 @@ def _member_for(db, channel_id: int, agent_id: int) -> ChannelMember | None:
     ))
 
 
-def _bootstrap_level(db, run: AgentRun, agent: Agent, session_key: str, context_hash: str) -> str:
+def _bootstrap_level(db, run, agent, session_key, context_hash, scope=("channel", 0)) -> str:
     """Full for a new session/static change, context for summary-only changes."""
     if not session_key:
         return "full"
-    member = _member_for(db, run.channel_id, agent.id)
-    if member is None or member.prompt_session_id != session_key:
+    binding = session_binding_service.get_binding(db, agent.id, scope[0], scope[1] or run.channel_id)
+    if binding is None or binding.prompt_session_id != session_key:
         return "full"
-    previous = str(member.prompt_context_hash or "")
+    previous = str(binding.prompt_context_hash or "")
     if previous == context_hash:
         return "none"
     previous_static = previous.split(":", 1)[0]
@@ -82,15 +82,20 @@ def _bootstrap_level(db, run: AgentRun, agent: Agent, session_key: str, context_
     return "context" if previous_static == current_static else "full"
 
 
-def _mark_bootstrap_sent(db, run: AgentRun, agent: Agent, session_key: str, context_hash: str) -> None:
+def _mark_bootstrap_sent(db, run, agent, session_key, context_hash, scope=("channel", 0)) -> None:
     """Remember bootstrap delivery only after Muse accepted the message."""
     if not session_key:
         return
-    member = _member_for(db, run.channel_id, agent.id)
-    if member is None:
-        return
-    member.prompt_session_id = session_key
-    member.prompt_context_hash = context_hash
+    binding = session_binding_service.get_or_create_binding(
+        db, agent.id, run.channel_id, scope[0], scope[1] or run.channel_id
+    )
+    binding.prompt_session_id = session_key
+    binding.prompt_context_hash = context_hash
+    if scope[0] == "channel":
+        member = _member_for(db, run.channel_id, agent.id)
+        if member is not None:
+            member.prompt_session_id = session_key
+            member.prompt_context_hash = context_hash
     db.commit()
 
 
@@ -288,10 +293,13 @@ async def _prepare_prompt(db, run, agent, task, trigger, context, roster):
     """Ensure the Muse session, then build bootstrap-or-delta prompt for it."""
     discussion = discussion_service.build_turn_block(db, run, trigger)
     release_connection(db)  # session creation is network work; do not hold a connection
-    session_id = await asyncio.to_thread(_ensure_channel_session, run.id, agent.id)
+    scope = session_binding_service.scope_for_run(run, task, trigger)
+    session_id = await asyncio.to_thread(
+        _ensure_channel_session, run.id, agent.id, scope[0], scope[1]
+    )
     session_key = _prompt_session_key(agent, session_id)
     context_hash = _bootstrap_hash(agent, context, roster)
-    level = _bootstrap_level(db, run, agent, session_key, context_hash)
+    level = _bootstrap_level(db, run, agent, session_key, context_hash, scope)
     prompt = _build_prompt(
         agent, task, trigger, context, roster, discussion=discussion,
         bootstrap_level=level,
@@ -300,7 +308,7 @@ async def _prepare_prompt(db, run, agent, task, trigger, context, roster):
     attachments = await asyncio.to_thread(_stage_trigger_attachments, agent, trigger)
     if attachments:
         prompt = f"{prompt}\n\n【主人附件】\n{attachments}"
-    return prompt, session_id, session_key, context_hash
+    return prompt, session_id, session_key, context_hash, scope
 
 
 async def process_run(run_id: int, agent_id: int) -> None:
@@ -318,7 +326,7 @@ async def process_run(run_id: int, agent_id: int) -> None:
             await _broadcast_status(db, agent, task, run)
             release_connection(db)
             await asyncio.to_thread(_sync_local_pull_cache, agent.id, run.channel_id)
-            prompt, session_id, session_key, context_hash = await _prepare_prompt(
+            prompt, session_id, session_key, context_hash, scope = await _prepare_prompt(
                 db, run, agent, task, trigger, context, roster
             )
             snapshot = SimpleNamespace(
@@ -337,7 +345,7 @@ async def process_run(run_id: int, agent_id: int) -> None:
                     lease_heartbeat.cancel()
                     with suppress(asyncio.CancelledError):
                         await lease_heartbeat
-            _mark_bootstrap_sent(db, run, agent, session_key, context_hash)
+            _mark_bootstrap_sent(db, run, agent, session_key, context_hash, scope)
             await _finish_success(db, run, agent, task, lease_token, reply)
         except muse_direct_client.MuseCancelledError:
             db.rollback()

@@ -252,9 +252,20 @@ def _single_target(
     db: Session, channel: Channel, message: Message, pairs: list[tuple[Agent, ChannelMember]]
 ) -> tuple[Agent | None, str]:
     """Choose one online member: name > active task > last speaker > idle coordinator > idle RR."""
-    filtered = [(agent, member) for agent, member in pairs if agent.id != message.sender_id]
+    filtered = [
+        (agent, member) for agent, member in pairs
+        if member.channel_role != "observer"
+        and not (message.sender_type == "agent" and agent.id == message.sender_id)
+    ]
     if target := _text_mentioned_target(filtered, message.content):
         return target, "文本提及成员名"
+    if channel.default_agent_id is not None:
+        for agent, _member in filtered:
+            if agent.id == channel.default_agent_id:
+                return agent, "频道默认主管接话"
+    for agent, member in filtered:
+        if member.channel_role == "supervisor":
+            return agent, "频道主管接话"
     if target := _recent_task_target(db, channel.id, filtered):
         return target, "延续活跃任务负责人"
     if target := _last_speaker_target(db, channel.id, filtered):
@@ -274,10 +285,17 @@ def _group_targets(
 ) -> tuple[list[Agent], str, list[str], str]:
     """Resolve explicit mentions first, otherwise smart single-target or discuss routing."""
     pairs = _active_pairs(db, channel.id, auto_only=False)
-    by_handle = {agent.handle.lower(): agent for agent, _member in pairs}
+    by_handle = {
+        agent.handle.lower(): agent for agent, member in pairs
+        if member.channel_role != "observer"
+    }
     if mentions:
         if "all" in mentions:
-            selected = [agent for agent, member in pairs if member.auto_reply and agent.status != "auth_expired"]
+            selected = [
+                agent for agent, member in pairs
+                if member.auto_reply and member.channel_role != "observer"
+                and agent.status != "auth_expired"
+            ]
             return _dedupe_agents(selected), "mention", list(by_handle), "全体成员提及"
         selected = [by_handle[handle] for handle in mentions if handle in by_handle]
         return _dedupe_agents(selected), "mention", list(by_handle), "显式 @提及"
