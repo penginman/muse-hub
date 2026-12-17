@@ -46,6 +46,8 @@ class TaskCreate(BaseModel):
         default=None, min_length=8, max_length=128, pattern=r"^[A-Za-z0-9_-]+$"
     )
     assignee_agent_id: int | None = Field(default=None, gt=0)
+    thread_id: int | None = Field(default=None, gt=0)
+    source_message_id: int | None = Field(default=None, gt=0)
     required_tags: list[str] = Field(default_factory=list, max_length=20)
     priority: TaskPriority = "normal"
     depends_on_task_id: int | None = Field(default=None, gt=0)
@@ -191,6 +193,8 @@ class TaskEventOut(BaseModel):
 class TaskOut(BaseModel):
     id: int
     channel_id: int
+    thread_id: int | None = None
+    source_message_id: int | None = None
     parent_task_id: int | None
     depends_on_task_id: int | None
     title: str

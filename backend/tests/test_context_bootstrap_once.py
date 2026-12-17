@@ -91,7 +91,7 @@ def test_direct_run_bootstraps_once_per_session(
 
     monkeypatch.setattr(direct_runs, "_send_direct", fake_send)
     monkeypatch.setattr(
-        direct_runs, "_ensure_channel_session", lambda run_id, agent_id: "sess-ctx"
+        direct_runs, "_ensure_channel_session", lambda run_id, agent_id, *args: "sess-ctx"
     )
     for content in ("第一条", "第二条"):
         run_id = _queued_run(channel["id"], agent["id"], content)

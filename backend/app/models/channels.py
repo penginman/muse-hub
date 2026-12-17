@@ -24,6 +24,9 @@ class Channel(IdMixin, CreatedAtMixin, Base):
     dm_agent_id: Mapped[int | None] = mapped_column(
         ForeignKey("agents.id", ondelete="CASCADE"), unique=True, nullable=True
     )
+    default_agent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("agents.id", ondelete="SET NULL"), nullable=True
+    )
     is_muted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     max_hops: Mapped[int] = mapped_column(Integer, default=6, nullable=False)
 
@@ -34,6 +37,10 @@ class ChannelMember(IdMixin, Base):
     __tablename__ = "channel_members"
     __table_args__ = (
         UniqueConstraint("channel_id", "agent_id", name="uq_channel_members_channel_agent"),
+        CheckConstraint(
+            "channel_role IN ('supervisor', 'member', 'reviewer', 'observer')",
+            name="ck_channel_members_role",
+        ),
     )
 
     channel_id: Mapped[int] = mapped_column(
@@ -43,6 +50,7 @@ class ChannelMember(IdMixin, Base):
         ForeignKey("agents.id", ondelete="CASCADE"), index=True, nullable=False
     )
     auto_reply: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    channel_role: Mapped[str] = mapped_column(String(16), default="member", nullable=False)
     meta_session_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     prompt_session_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     prompt_context_hash: Mapped[str | None] = mapped_column(String(160), nullable=True)

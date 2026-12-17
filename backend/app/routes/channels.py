@@ -27,6 +27,9 @@ from app.schemas.channel import (
     ChannelMemberUpdate,
     ClearMessagesRequest,
     StopGeneratingRequest,
+    ThreadCreate,
+    ThreadOut,
+    ThreadUpdate,
 )
 from app.schemas.common import Data, DeletedOut, Page
 from app.schemas.message import MessageCreate, MessageCreated, MessageOut, MessagePage, MessageRetryRequest
@@ -85,11 +88,12 @@ async def add_member(
     channel_id: int, payload: ChannelMemberAdd, db: Session = Depends(get_db)
 ) -> dict:
     """Add an agent to a channel."""
-    member = channel_service.add_member(db, channel_id, payload.agent_id, payload.auto_reply)
+    member = channel_service.add_member(db, channel_id, payload.agent_id, payload.auto_reply, payload.channel_role)
     agent = agent_service.get_agent(db, payload.agent_id)
     data = ChannelMemberOut(
         id=member.id, agent_id=agent.id, handle=agent.handle,
-        display_name=agent.display_name, auto_reply=member.auto_reply, joined_at=member.joined_at,
+        display_name=agent.display_name, auto_reply=member.auto_reply,
+        channel_role=member.channel_role, joined_at=member.joined_at,
     )
     await manager.broadcast(channel_id, "member.updated", data.model_dump(mode="json"))
     return {"data": data}
@@ -212,11 +216,12 @@ async def update_member(
     channel_id: int, agent_id: int, payload: ChannelMemberUpdate, db: Session = Depends(get_db)
 ) -> dict:
     """Toggle one member auto-reply setting."""
-    member = channel_service.update_member_auto_reply(db, channel_id, agent_id, payload.auto_reply)
+    member = channel_service.update_member_auto_reply(db, channel_id, agent_id, payload.auto_reply, payload.channel_role)
     agent = agent_service.get_agent(db, agent_id)
     data = ChannelMemberOut(
         id=member.id, agent_id=agent.id, handle=agent.handle,
-        display_name=agent.display_name, auto_reply=member.auto_reply, joined_at=member.joined_at,
+        display_name=agent.display_name, auto_reply=member.auto_reply,
+        channel_role=member.channel_role, joined_at=member.joined_at,
     )
     await manager.broadcast(channel_id, "member.updated", data.model_dump(mode="json"))
     return {"data": data}
@@ -305,6 +310,40 @@ async def retry_message(
 def get_live_status(channel_id: int, db: Session = Depends(get_db)) -> dict:
     """Return queued and running agents with live progress for this channel."""
     return {"data": live_status_service.channel_live_status(db, channel_id)}
+
+
+@router.get("/{channel_id}/threads", response_model=Data[Page[ThreadOut]])
+def list_threads(
+    channel_id: int, status: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> dict:
+    """List focused discussion threads in a channel."""
+    threads = channel_service.list_threads(db, channel_id, status)
+    items = [ThreadOut.model_validate(channel_service.thread_to_dict(db, t)) for t in threads]
+    return {"data": {"items": items, "total": len(items), "page": 1, "page_size": len(items) or 1}}
+
+
+@router.post("/{channel_id}/threads", response_model=Data[ThreadOut], status_code=201)
+async def create_thread(
+    channel_id: int, payload: ThreadCreate, db: Session = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict:
+    """Create a thread, optionally from a root message or bound to a task."""
+    thread = channel_service.create_thread(db, channel_id, payload, user.username)
+    data = ThreadOut.model_validate(channel_service.thread_to_dict(db, thread))
+    await manager.broadcast(channel_id, "thread.updated", data.model_dump(mode="json"))
+    return {"data": data}
+
+
+@router.patch("/{channel_id}/threads/{thread_id}", response_model=Data[ThreadOut])
+async def update_thread(
+    channel_id: int, thread_id: int, payload: ThreadUpdate, db: Session = Depends(get_db)
+) -> dict:
+    """Rename, resolve/archive or bind a thread to a task."""
+    thread = channel_service.update_thread(db, channel_id, thread_id, payload)
+    data = ThreadOut.model_validate(channel_service.thread_to_dict(db, thread))
+    await manager.broadcast(channel_id, "thread.updated", data.model_dump(mode="json"))
+    return {"data": data}
 
 
 @router.get("/{channel_id}", response_model=Data[ChannelOut])

@@ -11,7 +11,7 @@ from sqlalchemy import func, or_, select
 from app.core.db import SessionLocal
 from app.models import Agent, AgentRun, AgentRunStep, Channel, ChannelMember, Task
 from app.realtime.hub import manager
-from app.services import cloud_login_cdp, discussion_service, muse_direct_client
+from app.services import cloud_login_cdp, discussion_service, muse_direct_client, session_binding_service
 from app.services.error_text import is_transient_error
 from app.services.muse_direct_runtime.state import PROGRESS_STEP_LIMIT, REFRESH_COOLDOWN_SECONDS, _refresh_cooldown, logger
 
@@ -113,8 +113,10 @@ def _reply_rich(reply) -> dict:
         return rich
     return {"text": str(reply or ""), "choices": [], "files": [], "card": None, "seq": 0}
 
-def _ensure_channel_session(run_id: int, agent_id: int) -> str | None:
-    """Route runs by agent.session_mode: isolated side_chat (default), main, or custom."""
+def _ensure_channel_session(
+    run_id: int, agent_id: int, scope_type: str = "channel", scope_id: int | None = None
+) -> str | None:
+    """Route runs by agent.session_mode and bind side chats to channel/thread/task scope."""
     with SessionLocal() as db:
         run = db.get(AgentRun, run_id)
         agent = db.get(Agent, agent_id)
@@ -126,24 +128,11 @@ def _ensure_channel_session(run_id: int, agent_id: int) -> str | None:
             return None
         if mode == "custom":
             return agent.muse_session_id or None
-        member = db.scalar(select(ChannelMember).where(
-            ChannelMember.channel_id == channel.id, ChannelMember.agent_id == agent.id
-        ))
-        if member is not None and member.meta_session_id:
-            return member.meta_session_id
-        snapshot = SimpleNamespace(
-            id=agent.id, handle=agent.handle, muse_cookie_enc=agent.muse_cookie_enc,
-            muse_proxy_url=agent.muse_proxy_url, muse_session_id=agent.muse_session_id,
+        binding = session_binding_service.get_or_create_binding(
+            db, agent.id, channel.id, scope_type, scope_id or channel.id
         )
-        try:
-            created = muse_direct_client.create_session(snapshot, f"Muse Hub · {channel.name}"[:80])
-        except Exception as error:  # noqa: BLE001 - fall back cleanly
-            logger.warning("channel session creation failed for @%s: %s", agent.handle, error)
-            return agent.muse_session_id or None
-        if created and member is not None:
-            member.meta_session_id = created
-            db.commit()
-        return created or agent.muse_session_id or None
+        db.commit()
+        return session_binding_service.ensure_meta_session(db, agent, channel, binding)
 
 def _is_transient(error: Exception) -> bool:
     """Recognize the short network faults that deserve one delayed retry."""

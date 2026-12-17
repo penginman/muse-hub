@@ -71,7 +71,7 @@ def test_direct_run_releases_connection_while_waiting_for_reply(
         return "direct 回复"
 
     monkeypatch.setattr(direct_runs, "_send_direct", fake_send)
-    monkeypatch.setattr(direct_runs, "_ensure_channel_session", lambda run_id, agent_id: "sess-pool")
+    monkeypatch.setattr(direct_runs, "_ensure_channel_session", lambda run_id, agent_id, *args: "sess-pool")
     asyncio.run(direct_runs.process_run(run_id, agent["id"]))
     assert checked_out == [0]
     with SessionLocal() as db:

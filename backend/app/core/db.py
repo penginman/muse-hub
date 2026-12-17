@@ -108,6 +108,10 @@ def _migrate_v2_columns(connection) -> None:
     _ensure_column(connection, "channel_members", "meta_session_id", "TEXT")
     _ensure_column(connection, "channel_members", "prompt_session_id", "TEXT")
     _ensure_column(connection, "channel_members", "prompt_context_hash", "VARCHAR(160)")
+    _ensure_column(connection, "channels", "default_agent_id", "INTEGER REFERENCES agents(id) ON DELETE SET NULL")
+    _ensure_column(connection, "channel_members", "channel_role", "VARCHAR(16) NOT NULL DEFAULT 'member'")
+    _ensure_column(connection, "tasks", "thread_id", "INTEGER")
+    _ensure_column(connection, "tasks", "source_message_id", "INTEGER REFERENCES messages(id) ON DELETE SET NULL")
     _ensure_column(connection, "channel_members", "last_read_message_id", "INTEGER NOT NULL DEFAULT 0")
 
 
@@ -236,6 +240,25 @@ def _create_v11_tables(connection) -> None:
         connection.execute(text(statement))
 
 
+def _backfill_session_bindings(connection) -> None:
+    """Copy legacy per-channel Muse sessions into scoped session bindings."""
+    if "agent_session_bindings" not in {
+        str(row[0]) for row in connection.execute(
+            text("SELECT name FROM sqlite_master WHERE type='table'")
+        ).fetchall()
+    }:
+        return
+    connection.execute(text(
+        "INSERT OR IGNORE INTO agent_session_bindings "
+        "(agent_id, channel_id, scope_type, scope_id, meta_session_id, "
+        "prompt_session_id, prompt_context_hash, created_at, updated_at) "
+        "SELECT agent_id, channel_id, 'channel', channel_id, meta_session_id, "
+        "prompt_session_id, prompt_context_hash, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP "
+        "FROM channel_members WHERE meta_session_id IS NOT NULL "
+        "OR prompt_session_id IS NOT NULL"
+    ))
+
+
 def init_db() -> None:
     """Create every table declared by the ORM models and migrate old databases."""
     import app.models  # noqa: F401  (registers all mappers)
@@ -249,4 +272,5 @@ def init_db() -> None:
         _migrate_v2_columns(connection)
         _migrate_task_contract_columns(connection)
         _create_v11_tables(connection)
+        _backfill_session_bindings(connection)
     _migrate_messages_msg_type_check()

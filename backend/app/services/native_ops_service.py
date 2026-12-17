@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import NotFoundError
-from app.models import ChannelMember
+from app.models import AgentSessionBinding, ChannelMember
 from app.services import workspace_service
 from app.services.muse_direct import session_activity
 
@@ -28,6 +28,14 @@ def reset_side_chat(db: Session, channel_id: int, agent_id: int) -> dict:
     member.meta_session_id = None
     member.prompt_session_id = None
     member.prompt_context_hash = None
+    for binding in db.scalars(select(AgentSessionBinding).where(
+        AgentSessionBinding.channel_id == channel_id,
+        AgentSessionBinding.agent_id == agent_id,
+        AgentSessionBinding.scope_type == "channel",
+    )).all():
+        binding.meta_session_id = None
+        binding.prompt_session_id = None
+        binding.prompt_context_hash = None
     db.commit()
     return {
         "channel_id": channel_id,

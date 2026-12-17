@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, NotFoundError
-from app.models import Agent, AgentRun, Channel, ChannelMember, ContextItem, Message
+from app.models import Agent, AgentRun, Channel, ChannelMember, ContextItem, Message, Task, Thread
 from app.models.base import utcnow
 from app.schemas.channel import ChannelCreate, ChannelUpdate
 from app.services import agent_service
@@ -30,6 +30,7 @@ def _serialize_channel(channel: Channel, members: list[dict]) -> dict:
         "topic": channel.topic,
         "channel_type": channel.channel_type,
         "dm_agent_id": channel.dm_agent_id,
+        "default_agent_id": channel.default_agent_id,
         "is_muted": channel.is_muted,
         "max_hops": channel.max_hops,
         "created_at": channel.created_at,
@@ -56,6 +57,7 @@ def channels_to_dicts(db: Session, channels: list[Channel]) -> list[dict]:
             "handle": agent.handle,
             "display_name": agent.display_name,
             "auto_reply": member.auto_reply,
+            "channel_role": member.channel_role,
             "joined_at": member.joined_at,
         })
     return [_serialize_channel(channel, grouped.get(channel.id, [])) for channel in channels]
@@ -101,8 +103,16 @@ def update_channel(db: Session, channel_id: int, payload: ChannelUpdate) -> tupl
     cancelled: list[int] = []
     if data.get("is_muted") is True and not channel.is_muted:
         cancelled = cancel_queued_runs(db, channel.id, "channel_muted", commit=False)
+    if "default_agent_id" in data and data["default_agent_id"] is not None:
+        agent_service.get_agent(db, data["default_agent_id"])
+        member = db.scalar(select(ChannelMember.id).where(
+            ChannelMember.channel_id == channel.id,
+            ChannelMember.agent_id == data["default_agent_id"],
+        ))
+        if member is None:
+            raise ConflictError("默认主管必须是本频道成员")
     for field, value in data.items():
-        if value is not None:
+        if value is not None or field == "default_agent_id":
             setattr(channel, field, value)
     db.commit()
     db.refresh(channel)
@@ -141,7 +151,7 @@ def get_or_create_dm(db: Session, agent_id: int) -> Channel:
     return channel
 
 
-def add_member(db: Session, channel_id: int, agent_id: int, auto_reply: bool = True) -> ChannelMember:
+def add_member(db: Session, channel_id: int, agent_id: int, auto_reply: bool = True, channel_role: str = "member") -> ChannelMember:
     """Add an active agent to a channel; DM membership is fixed to its target."""
     channel = get_channel(db, channel_id)
     agent = agent_service.get_agent(db, agent_id)
@@ -153,7 +163,7 @@ def add_member(db: Session, channel_id: int, agent_id: int, auto_reply: bool = T
         )
     ) is not None:
         raise ConflictError(f"智能体 @{agent.handle} 已在频道中")
-    member = ChannelMember(channel_id=channel_id, agent_id=agent_id, auto_reply=auto_reply)
+    member = ChannelMember(channel_id=channel_id, agent_id=agent_id, auto_reply=auto_reply, channel_role=channel_role)
     db.add(member)
     db.commit()
     db.refresh(member)
@@ -170,6 +180,9 @@ def remove_member(db: Session, channel_id: int, agent_id: int) -> None:
     )
     if member is None:
         raise NotFoundError(f"智能体 {agent_id} 不在频道 {channel_id} 中")
+    channel = get_channel(db, channel_id)
+    if channel.default_agent_id == agent_id:
+        channel.default_agent_id = None
     db.delete(member)
     db.commit()
 
@@ -254,8 +267,11 @@ def decode_mentions(raw: str) -> list[str]:
     return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
 
 
-def update_member_auto_reply(db: Session, channel_id: int, agent_id: int, auto_reply: bool) -> ChannelMember:
-    """Toggle one member auto-reply setting without touching other members."""
+def update_member_auto_reply(
+    db: Session, channel_id: int, agent_id: int, auto_reply: bool | None = None,
+    channel_role: str | None = None,
+) -> ChannelMember:
+    """Update one member's auto-reply switch and/or channel role."""
     get_channel(db, channel_id)
     member = db.scalar(
         select(ChannelMember).where(
@@ -264,7 +280,12 @@ def update_member_auto_reply(db: Session, channel_id: int, agent_id: int, auto_r
     )
     if member is None:
         raise NotFoundError(f"智能体 {agent_id} 不在频道 {channel_id} 中")
-    member.auto_reply = auto_reply
+    if auto_reply is not None:
+        member.auto_reply = auto_reply
+    if channel_role is not None:
+        member.channel_role = channel_role
+        if channel_role == "observer":
+            member.auto_reply = False
     db.commit()
     db.refresh(member)
     return member
@@ -290,6 +311,72 @@ def clear_messages(db: Session, channel_id: int, keep_pinned_context: bool = Tru
     db.commit()
     return deleted
 
+
+
+def thread_to_dict(db: Session, thread: Thread) -> dict:
+    """Serialize a thread with its reply count."""
+    count = int(db.scalar(
+        select(func.count()).select_from(Message).where(Message.thread_id == thread.id)
+    ) or 0)
+    return {
+        "id": thread.id, "channel_id": thread.channel_id,
+        "root_message_id": thread.root_message_id, "task_id": thread.task_id,
+        "title": thread.title, "status": thread.status,
+        "created_by": thread.created_by, "created_at": thread.created_at,
+        "updated_at": thread.updated_at, "message_count": count,
+    }
+
+
+def list_threads(db: Session, channel_id: int, status: str | None = None) -> list[Thread]:
+    get_channel(db, channel_id)
+    statement = select(Thread).where(Thread.channel_id == channel_id)
+    if status:
+        statement = statement.where(Thread.status == status)
+    return list(db.scalars(statement.order_by(Thread.updated_at.desc(), Thread.id.desc())).all())
+
+
+def create_thread(db: Session, channel_id: int, payload, created_by: str) -> Thread:
+    """Create a thread, validating root message and task belong to the channel."""
+    get_channel(db, channel_id)
+    if payload.root_message_id is not None:
+        root = db.get(Message, payload.root_message_id)
+        if root is None or root.channel_id != channel_id:
+            raise ConflictError("根消息不在本频道")
+    if payload.task_id is not None:
+        task = db.get(Task, payload.task_id)
+        if task is None or task.channel_id != channel_id:
+            raise ConflictError("任务不在本频道")
+    thread = Thread(
+        channel_id=channel_id, root_message_id=payload.root_message_id,
+        task_id=payload.task_id, title=payload.title, created_by=created_by,
+    )
+    db.add(thread)
+    db.flush()
+    if payload.task_id is not None:
+        task = db.get(Task, payload.task_id)
+        if task is not None and task.thread_id is None:
+            task.thread_id = thread.id
+    db.commit()
+    db.refresh(thread)
+    return thread
+
+
+def update_thread(db: Session, channel_id: int, thread_id: int, payload) -> Thread:
+    thread = db.get(Thread, thread_id)
+    if thread is None or thread.channel_id != channel_id:
+        raise NotFoundError(f"话题串 {thread_id} 不存在")
+    data = payload.model_dump(exclude_unset=True)
+    if data.get("task_id") is not None:
+        task = db.get(Task, data["task_id"])
+        if task is None or task.channel_id != channel_id:
+            raise ConflictError("任务不在本频道")
+        task.thread_id = thread.id
+    for field, value in data.items():
+        if value is not None:
+            setattr(thread, field, value)
+    db.commit()
+    db.refresh(thread)
+    return thread
 
 
 def stop_generating(
