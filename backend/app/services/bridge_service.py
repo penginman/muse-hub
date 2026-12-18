@@ -194,6 +194,12 @@ async def broadcast_message_result(db: Session, message: Message, result: dict |
         if ticket_run is not None:
             await manager.broadcast(
                 message.channel_id, "agent.run", task_service.run_to_dict(ticket_run))
+    for feedback_id in (result or {}).get("ticket_feedback_message_ids") or []:
+        feedback = db.get(Message, feedback_id)
+        if feedback is not None:
+            await manager.broadcast(
+                message.channel_id, "message.created",
+                context_service.message_to_dict(feedback))
     notice_id = (result or {}).get("system_message_id")
     if notice_id:
         notice = db.get(Message, notice_id)
@@ -516,11 +522,14 @@ def post_message(
     avatar = agent_avatar_service.process_message_marker(db, message, agent)
     if avatar is not None:
         result["agent_avatar_update"] = avatar
+    db.commit()  # marker rollback must never lose the source message
     tickets = task_ticket_service.process_message_markers(db, channel, message, agent)
     if tickets["created"] or tickets["updated"]:
         result["ticket_updates"] = [*tickets["created"], *tickets["updated"]]
         result["ticket_card_message_ids"] = tickets["card_message_ids"]
         result["ticket_run_ids"] = tickets["run_ids"]
+    if tickets.get("feedback_message_ids"):
+        result["ticket_feedback_message_ids"] = tickets["feedback_message_ids"]
     context_item = None
     if latest_run is not None:
         db.execute(
