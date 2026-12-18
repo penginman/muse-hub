@@ -145,6 +145,7 @@ async function onFileDrop(evt: DragEvent) {
       :has-direct-agent="channelMembers.some((a) => a.transport === 'muse_direct')"
       :search-open="searchOpen"
       :online-member-count="onlineMemberCount"
+      :mention-refresh-key="messages.length"
       @toggle-mobile-nav="emit('toggleMobileNav')"
       @back-to-list="emit('backToList')"
       @toggle-search="toggleSearch"
@@ -154,6 +155,7 @@ async function onFileDrop(evt: DragEvent) {
       @clear-channel="emit('clearChannel')"
       @delete-channel="emit('deleteChannel')"
       @toggle-drawer="emit('toggleDrawer')"
+      @jump-message="jumpToMessage"
     />
 
     <ChatSearchBar v-if="searchOpen" v-model="searchQuery" :total="searchMatches.length" :cursor="matchCursor" @step="stepSearch" @close="closeSearch" />
