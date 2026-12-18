@@ -245,5 +245,8 @@ export default {
   "chat.0244": "Group note / announcement (e.g. Server checks & code review)",
   "chat.0245": "e.g. user@example.com",
   "chat.0246": "Enter password or 6-digit code",
-  "chat.0247": "e.g. For login verification only — report back when done"
+  "chat.0247": "e.g. For login verification only — report back when done",
+  "chat.0248": "Add reaction",
+  "chat.0249": "{0} reacted with {1}",
+  "chat.0250": "Remove my {0} reaction"
 } as const

@@ -128,27 +128,6 @@ export function pokeCloudSession(agentId: number, sessionId?: string): Promise<P
   })
 }
 
-export interface NativeReactionResult {
-  message_id: string
-  emoji: string
-  toggled: boolean
-  reactions?: string[]
-}
-
-export function toggleNativeReaction(
-  agentId: number,
-  messageId: string,
-  emoji: string,
-): Promise<NativeReactionResult> {
-  if (Array.from(emoji).length > 16) {
-    return Promise.reject(new ApiError(i18nText("settings.0074"), 400))
-  }
-  return apiRequest<NativeReactionResult>(`/api/agents/${agentId}/native-reactions`, {
-    method: 'POST',
-    body: JSON.stringify({ message_id: messageId, emoji }),
-  })
-}
-
 function parseFrames(chunk: string): RealtimeFrame[] {
   const frames: RealtimeFrame[] = []
   for (const line of chunk.split('\n')) {

@@ -181,6 +181,7 @@ watch(() => props.agent.id, (id) => { if (id) loadDm(id) }, { immediate: true })
           <MessageBubble
             v-else
             :msg="msg"
+            :agents="[agent]"
             @quote="draft = `> ${$event.content.slice(0, 40)}\n${draft}`"
             @delete="messageApi.remove($event).catch(() => {})"
             @choose="onChoose"

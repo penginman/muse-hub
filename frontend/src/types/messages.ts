@@ -26,6 +26,11 @@ export interface MetaPresentationCard {
   url?: string | null
   status?: string | null
 }
+export interface MessageReaction {
+  emoji: string
+  by?: string | null
+  agent_id?: number | null
+}
 export interface MessageMeta {
   choices?: MessageChoiceWidget[]
   attachments?: MessageAttachment[]
@@ -36,7 +41,7 @@ export interface MessageMeta {
   proactive_push?: boolean
   native_message_id?: string
   muse_session_id?: string
-  reactions?: string[]
+  reactions?: Array<string | MessageReaction>
 }
 export interface MessageOut {
   id: number
