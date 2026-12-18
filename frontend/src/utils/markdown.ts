@@ -33,6 +33,11 @@ function renderInline(line: string): string {
     /(^|[\s(])(https?:\/\/[^\s<)]+)/g,
     '$1<a href="$2" target="_blank" rel="noopener noreferrer" class="text-[#18181B] underline hover:opacity-80 break-all">$2</a>',
   )
+  // @admin is the human owner: amber chip, distinct from blue agent mentions.
+  out = out.replace(
+    /(^|[\s，。、：（(])(@admin)(?![a-zA-Z0-9_-])/g,
+    '$1<span class="mention-admin inline-block px-1.5 py-0 rounded font-semibold text-[13px]">$2</span>',
+  )
   out = out.replace(
     /(^|[\s，。、：（(])(@[a-zA-Z0-9][a-zA-Z0-9_-]*)/g,
     '$1<span class="inline-block px-1.5 py-0 rounded bg-[#E1EAFF] text-[#245BDB] font-medium text-[13px]">$2</span>',
@@ -74,4 +79,14 @@ export function parseMarkdownBlocks(raw: string): MarkdownBlock[] {
     blocks.push({ kind: 'text', content: tail, html: renderTextSegment(tail) })
   }
   return blocks
+}
+
+const ADMIN_MENTION_RE = /(^|[\s，。、：（(])@admin(?![a-zA-Z0-9_-])/
+
+/** True when the message text mentions the human admin (outside code fences). */
+export function hasAdminMention(content: string): boolean {
+  const withoutCode = (content || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`\n]+`/g, ' ')
+  return ADMIN_MENTION_RE.test(withoutCode)
 }

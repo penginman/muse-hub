@@ -248,5 +248,9 @@ export default {
   "chat.0247": "e.g. For login verification only — report back when done",
   "chat.0248": "Add reaction",
   "chat.0249": "{0} reacted with {1}",
-  "chat.0250": "Remove my {0} reaction"
+  "chat.0250": "Remove my {0} reaction",
+  "chat.0251": "@Me",
+  "chat.0252": "No @admin mentions",
+  "chat.0253": "{0} unread @admin mentions",
+  "chat.0254": "@admin mentions"
 } as const
