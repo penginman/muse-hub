@@ -32,6 +32,19 @@ describe('@admin 高亮', () => {
     expect(hasAdminMention('```\n@admin\n```')).toBe(false)
   })
 
+
+  it('\\@handle 转义显示为 @handle 且不高亮，代码内 @ 不亮', () => {
+    const html = parseMarkdownBlocks('讨论 \\@muse-63rw 和 \\@admin 这个功能，`@muse-2vmj` 在代码里')
+      .map((b) => b.html).join('')
+    expect(html).toContain('@muse-63rw')
+    expect(html).toContain('@admin')
+    expect(html).not.toContain('\\@')
+    expect(html).not.toContain('mention-admin')
+    expect(html).not.toContain('bg-[#E1EAFF]')
+    expect(hasAdminMention('\\@admin 只是讨论')).toBe(false)
+    expect(hasAdminMention('\\@admin 讨论，但 @admin 这条是真的')).toBe(true)
+  })
+
   it('含 @admin 的智能体气泡带左边框标记', () => {
     const msg = {
       id: 1, channel_id: 1, thread_id: null, sender_type: 'agent', sender_id: 3,

@@ -259,6 +259,7 @@ defineExpose({ insertText, setQuote, uploadFiles })
           <span v-if="member.unavailable" class="ml-auto text-[10px] text-[#8A8A93] truncate max-w-[84px] shrink-0">{{ member.statusLabel }}</span>
         </button>
         <div v-if="!mentionCandidates.length" class="px-2.5 py-2 text-[11px] text-[#8A8A93]">{{ $t('chat.0125') }}</div>
+        <div class="border-t border-[#ECECEF] px-2.5 py-1.5 text-[10.5px] leading-snug text-[#8A8A93]">{{ $t('chat.0255') }}</div>
       </div>
 
       <div v-if="slashOpen" class="absolute bottom-full mb-2 left-0 right-0 sm:right-auto sm:w-72 rounded-2xl bg-white/95 backdrop-blur border border-[#E4E4E8] shadow-[0_10px_30px_rgba(0,0,0,0.08)] p-1 z-30 text-xs animate-popover">
