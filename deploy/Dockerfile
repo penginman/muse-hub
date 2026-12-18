@@ -18,7 +18,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HOME=/home/muse
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      python3 python3-venv python3-pip ca-certificates \
+      python3 python3-venv python3-pip ca-certificates git \
       chromium xvfb openbox xdotool x11vnc novnc fonts-wqy-microhei \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
