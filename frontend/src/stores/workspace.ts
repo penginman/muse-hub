@@ -249,6 +249,16 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       }
       return
     }
+    if (kind === 'agent.updated' || kind === 'agent.avatar.updated') {
+      const id = Number(payload.agent_id || payload.id)
+      const target = agents.value.find((a) => a.id === id)
+      if (target && 'hub_avatar_url' in payload) {
+        target.hub_avatar_url = (payload.hub_avatar_url as string | null) ?? null
+      } else {
+        agentApi.list(1, 100).then((r) => (agents.value = r.items)).catch(() => {})
+      }
+      return
+    }
     if (kind === 'task.updated' && chId === activeChannelId.value) {
       taskApi.list(chId, 1, 50).then((r) => (tasks.value = r.items)).catch(() => {})
       return

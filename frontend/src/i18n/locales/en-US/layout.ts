@@ -114,5 +114,10 @@ export default {
   "layout.0113": "View agent detail",
   "layout.0114": "No Meta native data for this agent (not directly signed in)",
   "layout.0115": "Native goals & activity moved to member details",
-  "layout.0116": "Open a member to see their native schedules, goals and activity"
+  "layout.0116": "Open a member to see their native schedules, goals and activity",
+  "layout.0117": "Upload avatar",
+  "layout.0118": "Reset to native avatar",
+  "layout.0119": "Avatar updated",
+  "layout.0120": "Avatar reset to native",
+  "layout.0121": "Hub custom avatar"
 } as const

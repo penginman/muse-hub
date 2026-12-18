@@ -247,7 +247,7 @@ defineExpose({ scrollToBottom, jumpToMessage, firstVisibleId: () => firstVisible
           >
             <AgentAvatar
               v-if="!isGrouped(idx) && msg.sender_type === 'agent' && msg.sender_id"
-              :agent-id="msg.sender_id" :name="agentDisplayLabel(msg)" :agent-status="msg.sender_id ? agentById.get(msg.sender_id)?.status : null" :agent-step="msg.sender_id ? agentById.get(msg.sender_id)?.current_step : null" :agent-progress="msg.sender_id ? agentById.get(msg.sender_id)?.progress : null"
+              :agent-id="msg.sender_id" :name="agentDisplayLabel(msg)" :agent-status="msg.sender_id ? agentById.get(msg.sender_id)?.status : null" :agent-step="msg.sender_id ? agentById.get(msg.sender_id)?.current_step : null" :agent-progress="msg.sender_id ? agentById.get(msg.sender_id)?.progress : null" :hub-avatar-url="msg.sender_id ? agentById.get(msg.sender_id)?.hub_avatar_url : null"
               tone-class="bg-[#ECEEF2] text-[#27272A] ring-1 ring-black/[0.06]"
               class="w-7 h-7 rounded-full text-[11px] font-semibold mt-0.5"
             />

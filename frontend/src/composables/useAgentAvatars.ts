@@ -1,4 +1,5 @@
 import { avatarThumbnail, avatarVideo, nativeProfile, type AvatarState } from '@/api/voiceAvatarDiag'
+import { fetchHubAvatarBlob } from '@/api/agentAvatar'
 
 const cache = new Map<number, AvatarState>()
 const inFlight = new Map<number, Promise<AvatarState | null>>()
@@ -98,4 +99,22 @@ export function clearAgentAvatarCache(): void {
       if (key?.startsWith(STORAGE_PREFIX)) sessionStorage.removeItem(key)
     }
   }
+}
+
+
+const hubAvatarCache = new Map<string, Promise<string>>()
+
+/** Shared blob URL for a Hub custom avatar, keyed by agent + source URL. */
+export function loadHubAvatarUrl(agentId: number, url: string): Promise<string> {
+  const key = `${agentId}:${url}`
+  const existing = hubAvatarCache.get(key)
+  if (existing) return existing
+  const pending = fetchHubAvatarBlob(url)
+    .then((blob) => URL.createObjectURL(blob))
+    .catch((error) => {
+      hubAvatarCache.delete(key)
+      throw error
+    })
+  hubAvatarCache.set(key, pending)
+  return pending
 }

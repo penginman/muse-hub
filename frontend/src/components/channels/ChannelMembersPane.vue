@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { ChevronRight } from 'lucide-vue-next'
 import { channelApi } from '@/api/channels'
+import AgentAvatar from '@/components/shared/AgentAvatar.vue'
 import type { ChannelOut } from '@/types/muse'
 
 const props = defineProps<{ channel: ChannelOut | null }>()
@@ -60,9 +61,7 @@ async function setDefault(value: string) {
         :aria-label="`${$t('layout.0113')}: ${m.display_name}`"
         @click="emit('openAgent', m.agent_id)"
       >
-        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#18181B] text-xs font-semibold text-white">
-          {{ m.display_name.slice(0, 1).toUpperCase() }}
-        </span>
+        <AgentAvatar :agent-id="m.agent_id" :name="m.display_name" :hub-avatar-url="m.hub_avatar_url" tone-class="bg-[#18181B] text-white" class="h-9 w-9 rounded-lg text-xs font-semibold" />
         <span class="min-w-0 flex-1">
           <span class="block font-medium text-[#111113] truncate">{{ m.display_name }}</span>
           <span class="block text-[11px] text-[#8A8A93]">@{{ m.handle }}</span>
