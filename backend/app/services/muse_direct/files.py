@@ -156,11 +156,14 @@ def upload_workspace_bytes(agent, filename: str, data: bytes, subdir: str = "you
     name = (filename or "").replace("\\", "/").split("/")[-1].strip()
     if not name or name.startswith(".") or ".." in name or "\x00" in name:
         raise MuseDirectError("非法的文件名")
-    if name in WORKSPACE_PERSONA_FILES:
-        raise MuseDirectError("请通过人格工作区编辑器修改灵魂文件")
     if len(data) > 10 * 1024 * 1024:
         raise MuseDirectError("文件不能超过 10MB")
-    base = _normalize_vm_subdir(subdir) or "your_files"
+    base = _normalize_vm_subdir(subdir)
+    # Persona guard protects the VM-root files only; a same-named file in a
+    # subdirectory (e.g. the shared-workspace snapshot MEMORY.md) is fine.
+    if name in WORKSPACE_PERSONA_FILES and base in ("", "workspace"):
+        raise MuseDirectError("请通过人格工作区编辑器修改灵魂文件")
+    base = base or "your_files"
     target = f"workspace/your_files/{name}" if base == "your_files" else f"{base}/{name}"
     import base64
     body = {

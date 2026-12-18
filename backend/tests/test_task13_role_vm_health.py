@@ -122,3 +122,43 @@ def test_vm_upload_rejects_empty_file(client, admin_headers, agent_factory):
     )
     assert response.status_code == 400
     assert "不能为空" in response.json()["detail"]
+
+
+def test_upload_persona_name_in_subdir_allowed(monkeypatch):
+    """Shared-workspace snapshot MEMORY.md must not hit the persona guard."""
+    from app.services.muse_direct import files as vm_files
+
+    written = []
+
+    class FakeGateway:
+        def call_json(self, method, body=None, timeout=None):
+            written.append(body["path"])
+            return {"path": body["path"]}
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def fake_session(agent, slot="approval"):
+        yield FakeGateway()
+
+    monkeypatch.setattr(vm_files, "_session", fake_session)
+    result = vm_files.upload_workspace_bytes(
+        SimpleNamespace(), "MEMORY.md", b"# shared\n",
+        "workspace/hub-shared/channel-1")
+    assert result["ok"]
+    assert written == ["workspace/hub-shared/channel-1/MEMORY.md"]
+    # All four shared-workspace files pass the real guard (the shipped bug
+    # mocked this layer, so MEMORY.md silently never synced).
+    from app.services import shared_workspace_service as sws
+
+    for name in sws.WORKSPACE_FILES:
+        vm_files.upload_workspace_bytes(
+            SimpleNamespace(), name, b"x", "workspace/hub-shared/channel-1")
+    assert written[1:] == [
+        f"workspace/hub-shared/channel-1/{name}" for name in sws.WORKSPACE_FILES
+    ]
+    # VM-root and workspace-root persona files stay protected.
+    for subdir in ("", "workspace"):
+        with pytest.raises(vm_files.MuseDirectError):
+            vm_files.upload_workspace_bytes(
+                SimpleNamespace(), "MEMORY.md", b"hijack", subdir)
