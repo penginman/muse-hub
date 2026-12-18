@@ -8,6 +8,39 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base, CreatedAtMixin, IdMixin
 
 
+def normalize_reactions(value) -> list[dict]:
+    """Normalize stored reactions to [{emoji, by, agent_id}] entries.
+
+    Legacy rows stored a plain string list (["👍"]); those read back as
+    entries with unknown source (by="", agent_id=None). Duplicate
+    (emoji, by, agent_id) triples collapse, order is preserved, and the
+    same emoji from different people stays as separate entries.
+    """
+    if not isinstance(value, list):
+        return []
+    normalized: list[dict] = []
+    seen: set[tuple] = set()
+    for item in value:
+        if isinstance(item, str):
+            entry = {"emoji": item.strip(), "by": "", "agent_id": None}
+        elif isinstance(item, dict):
+            emoji = str(item.get("emoji") or "").strip()
+            by = str(item.get("by") or "").strip()
+            raw_agent_id = item.get("agent_id")
+            agent_id = raw_agent_id if isinstance(raw_agent_id, int) else None
+            entry = {"emoji": emoji, "by": by, "agent_id": agent_id}
+        else:
+            continue
+        if not entry["emoji"]:
+            continue
+        key = (entry["emoji"], entry["by"], entry["agent_id"])
+        if key in seen:
+            continue
+        seen.add(key)
+        normalized.append(entry)
+    return normalized
+
+
 class Message(IdMixin, CreatedAtMixin, Base):
     """A chat, task card, progress note or system notice in a channel."""
 
@@ -53,4 +86,8 @@ class Message(IdMixin, CreatedAtMixin, Base):
             value = json.loads(self.meta_json or "{}")
         except (TypeError, ValueError):
             return {}
-        return value if isinstance(value, dict) else {}
+        if not isinstance(value, dict):
+            return {}
+        if "reactions" in value:
+            value = {**value, "reactions": normalize_reactions(value.get("reactions"))}
+        return value

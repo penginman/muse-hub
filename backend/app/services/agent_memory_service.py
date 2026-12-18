@@ -6,8 +6,8 @@ import unicodedata
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import ConflictError, NotFoundError
-from app.models import Agent, ContextItem, Message
+from app.core.exceptions import AppError, ConflictError, NotFoundError
+from app.models import Agent, ContextItem, Message, normalize_reactions
 from app.services.agent_pull_service import _member_for_channel, _unread_count
 from app.services.context_service import context_item_to_dict
 
@@ -107,23 +107,66 @@ def mark_channel_read(db: Session, agent: Agent, channel_id: int, message_id: in
     return {"last_read_message_id": cursor, "cursor": cursor}
 
 
-def toggle_reaction(db: Session, agent: Agent, channel_id: int, message_id: int, emoji: str) -> dict:
-    """Toggle one emoji on a channel message meta (ack without waking anyone)."""
-    _member_for_channel(db, agent, channel_id)
+def _clean_emoji(emoji: str) -> str:
+    """Validate exactly one emoji (any kind; ZWJ/skin-tone sequences kept)."""
+    clean = str(emoji or "").strip()
+    if emoji_only_reactions(clean) != [clean]:
+        raise AppError("emoji 必须是单个表情")
+    return clean
+
+
+def _toggle_entry(
+    reactions: list[dict], emoji: str, by: str, agent_id: int | None
+) -> list[dict]:
+    """Toggle one person's entry; other people's same emoji stays."""
+    entry = {"emoji": emoji, "by": by, "agent_id": agent_id}
+    if entry in reactions:
+        return [item for item in reactions if item != entry]
+    return [*reactions, entry]
+
+
+def _channel_message(db: Session, channel_id: int, message_id: int) -> Message:
     message = db.get(Message, message_id)
     if message is None or message.channel_id != channel_id:
         raise NotFoundError("消息不在本频道")
-    emoji = (emoji or "👍").strip()[:8]
+    return message
+
+
+def _save_reactions(db: Session, message: Message, reactions: list[dict]) -> list[dict]:
     meta = message.meta
-    reactions = [r for r in meta.get("reactions", []) if isinstance(r, str)]
-    if emoji in reactions:
-        reactions.remove(emoji)
-    else:
-        reactions.append(emoji)
-    meta["reactions"] = reactions
+    meta["reactions"] = normalize_reactions(reactions)
     message.meta_json = json.dumps(meta, ensure_ascii=False)
     db.commit()
-    return {"message_id": message_id, "emoji": emoji, "reactions": reactions}
+    db.refresh(message)
+    return meta["reactions"]
+
+
+def toggle_reaction(db: Session, agent: Agent, channel_id: int, message_id: int, emoji: str) -> dict:
+    """Toggle this agent's emoji reaction (ack without waking anyone)."""
+    _member_for_channel(db, agent, channel_id)
+    message = _channel_message(db, channel_id, message_id)
+    clean = _clean_emoji(emoji or "👍")
+    reactions = _toggle_entry(
+        normalize_reactions(message.meta.get("reactions")), clean, agent.handle, agent.id
+    )
+    saved = _save_reactions(db, message, reactions)
+    return {"message_id": message_id, "emoji": clean, "reactions": saved}
+
+
+def toggle_admin_reaction(
+    db: Session, channel_id: int, message_id: int, emoji: str
+) -> dict:
+    """Toggle admin's Hub-local reaction on any message in the channel."""
+    message = _channel_message(db, channel_id, message_id)
+    clean = _clean_emoji(emoji)
+    reactions = _toggle_entry(
+        normalize_reactions(message.meta.get("reactions")), clean, "admin", None
+    )
+    saved = _save_reactions(db, message, reactions)
+    return {
+        "message_id": message_id, "emoji": clean, "reactions": saved,
+        "message": message,
+    }
 
 
 _EMOJI_RANGES = (
@@ -174,16 +217,11 @@ def add_reactions(
 ) -> dict:
     """Idempotently add emoji reactions to a message (never toggles off)."""
     _member_for_channel(db, agent, channel_id)
-    message = db.get(Message, message_id)
-    if message is None or message.channel_id != channel_id:
-        raise NotFoundError("消息不在本频道")
-    meta = message.meta
-    reactions = [r for r in meta.get("reactions", []) if isinstance(r, str)]
+    message = _channel_message(db, channel_id, message_id)
+    reactions = normalize_reactions(message.meta.get("reactions"))
     for emoji in emojis:
-        if emoji and emoji not in reactions:
-            reactions.append(emoji)
-    meta["reactions"] = reactions
-    message.meta_json = json.dumps(meta, ensure_ascii=False)
-    db.commit()
-    db.refresh(message)
-    return {"message_id": message_id, "reactions": reactions, "message": message}
+        entry = {"emoji": emoji, "by": agent.handle, "agent_id": agent.id}
+        if emoji and entry not in reactions:
+            reactions.append(entry)
+    saved = _save_reactions(db, message, reactions)
+    return {"message_id": message_id, "reactions": saved, "message": message}

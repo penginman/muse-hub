@@ -12,7 +12,7 @@ from typing import AsyncIterator
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError
-from app.models import Agent, Message
+from app.models import Agent, Message, normalize_reactions
 from app.services.muse_direct import realtime_sessions
 from app.services.muse_direct.errors import MuseAuthError, MuseDirectError
 from app.services.workspace_service import get_direct_agent
@@ -113,8 +113,12 @@ async def poke_session(db: Session, agent_id: int, session_id: str | None = None
 
 def _sync_local_reactions(
     db: Session, agent_id: int, message_id: str, emoji: str, remote: list[str] | None
-) -> list[str]:
-    """Persist toggled native reactions onto the matching local message meta."""
+) -> list[dict]:
+    """Persist native reactions without clobbering Hub-local source entries.
+
+    Native reactions have no known source, so they land as unknown-source
+    entries; agent/admin entries recorded in the Hub are always kept.
+    """
     rows = (
         db.query(Message)
         .filter(Message.sender_id == agent_id, Message.meta_json.contains(message_id))
@@ -124,13 +128,23 @@ def _sync_local_reactions(
     )
     target = next((row for row in rows if row.meta.get("native_message_id") == message_id), None)
     if target is None:
-        return list(remote) if remote is not None else [emoji]
+        return normalize_reactions(remote if remote is not None else [emoji])
     meta = dict(target.meta)
-    current = [item for item in meta.get("reactions", []) if isinstance(item, str)]
+    current = normalize_reactions(meta.get("reactions"))
+    known = [item for item in current if item["by"] or item["agent_id"] is not None]
     if remote is not None:
-        updated = list(remote)
+        unknown = [
+            {"emoji": item, "by": "", "agent_id": None}
+            for item in remote
+            if not any(entry["emoji"] == item for entry in known)
+        ]
+        updated = normalize_reactions([*known, *unknown])
     else:
-        updated = [item for item in current if item != emoji] if emoji in current else [*current, emoji]
+        entry = {"emoji": emoji, "by": "", "agent_id": None}
+        updated = (
+            [item for item in current if item != entry]
+            if entry in current else [*current, entry]
+        )
     meta["reactions"] = updated
     target.meta_json = json.dumps(meta, ensure_ascii=False)
     db.commit()

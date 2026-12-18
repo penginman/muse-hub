@@ -32,10 +32,10 @@ from app.schemas.channel import (
     ThreadUpdate,
 )
 from app.schemas.common import Data, DeletedOut, Page
-from app.schemas.message import MessageCreate, MessageCreated, MessageOut, MessagePage, MessageRetryRequest
+from app.schemas.message import MessageCreate, MessageCreated, MessageOut, MessagePage, MessageRetryRequest, ReactionRequest
 from app.schemas.secret import SecretDispatchCreate
 from app.services import (
-    agent_service, bridge_service, channel_service, context_service, export_service, live_status_service,
+    agent_memory_service, agent_service, bridge_service, channel_service, context_service, export_service, live_status_service,
     message_service, muse_direct_client, native_ops_service, router_service, secret_service, task_service,
     shared_workspace_service,
 )
@@ -188,6 +188,23 @@ async def create_message(
     )
     await bridge_service.broadcast_message_result(db, message, result)
     return {"data": data}
+
+
+@router.post("/{channel_id}/messages/{message_id}/reactions", response_model=Data[dict])
+async def toggle_admin_reaction(
+    channel_id: int, message_id: int, payload: ReactionRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Toggle admin's Hub-local emoji reaction on any message (no native toggle)."""
+    channel_service.get_channel(db, channel_id)
+    result = agent_memory_service.toggle_admin_reaction(
+        db, channel_id, message_id, payload.emoji
+    )
+    message = result.pop("message")
+    await manager.broadcast(
+        channel_id, "message.updated", context_service.message_to_dict(message)
+    )
+    return {"data": {**result, "message": _message_out(message).model_dump(mode="json")}}
 
 
 @router.patch("/{channel_id}", response_model=Data[ChannelOut])
