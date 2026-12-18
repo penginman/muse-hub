@@ -23,6 +23,12 @@ function renderInline(line: string): string {
     ) - 1
     return `\u0000CODE${idx}\u0000`
   })
+  // \@handle is an escaped mention: display as @handle, never highlight/trigger.
+  const escapedSlots: string[] = []
+  out = out.replace(/\\(@[a-zA-Z0-9][a-zA-Z0-9_-]*)/g, (_m, mention: string) => {
+    const idx = escapedSlots.push(mention) - 1
+    return `\u0000ESC${idx}\u0000`
+  })
   out = out.replace(/\*\*([^*\n]+)\*\*/g, '<strong class="font-semibold text-[#111827]">$1</strong>')
   out = out.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
   out = out.replace(
@@ -42,6 +48,7 @@ function renderInline(line: string): string {
     /(^|[\s，。、：（(])(@[a-zA-Z0-9][a-zA-Z0-9_-]*)/g,
     '$1<span class="inline-block px-1.5 py-0 rounded bg-[#E1EAFF] text-[#245BDB] font-medium text-[13px]">$2</span>',
   )
+  out = out.replace(/\u0000ESC(\d+)\u0000/g, (_m, i: string) => escapedSlots[Number(i)] || '')
   out = out.replace(/\u0000CODE(\d+)\u0000/g, (_m, i: string) => codeSlots[Number(i)] || '')
   return out
 }
@@ -88,5 +95,6 @@ export function hasAdminMention(content: string): boolean {
   const withoutCode = (content || '')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`[^`\n]+`/g, ' ')
+    .replace(/\\@[a-zA-Z0-9][a-zA-Z0-9_-]*/g, ' ')
   return ADMIN_MENTION_RE.test(withoutCode)
 }
