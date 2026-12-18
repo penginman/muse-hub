@@ -522,12 +522,7 @@ def _bare_blocks(content: str):
 def process_message_markers(
     db: Session, channel: Channel, message: Message, agent: Agent
 ) -> dict:
-    """Apply ticket markers in one agent message; never raise into chat.
-
-    Failures post a visible system notice in the channel (format error,
-    unknown assignee, not supervisor, unexpected exception) instead of
-    failing silently; success publishes the task card as before.
-    """
+    """Apply ticket markers; failures post a visible notice, never raise."""
     outcome: dict = {
         "created": [], "updated": [], "card_message_ids": [], "run_ids": [],
         "feedback_message_ids": [], "errors": [],

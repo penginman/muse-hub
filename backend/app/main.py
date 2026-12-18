@@ -19,7 +19,7 @@ from app.routes import (
     artifacts_spaces, firewall_native, fleet_control_ext, muse_extensions, native_extras,
     realtime_sessions, spaces_ideas, subagents_browser, voice_avatar_diag, workspace_ext,
     fleet_control, fleet_memory, native_ops, vm_media_ops,
-    agent_bridge, agent_pull, agents, auth, channels, cloud_login, context, health, interactions, mcp, media, messages,
+    agent_api, agent_bridge, agent_pull, agents, auth, channels, cloud_login, context, health, interactions, mcp, media, messages,
     openai_compat, overview, personal_memory, playbooks, role_presets, scheduled_jobs, settings as settings_routes, soul_proposals, tasks,
     vm_screen, ws,
 )
@@ -129,6 +129,7 @@ def _register_routers(application: FastAPI) -> None:
     application.include_router(context.router)
     application.include_router(personal_memory.router)
     application.include_router(interactions.router)
+    application.include_router(agent_api.router)
     application.include_router(agent_bridge.router)
     application.include_router(agent_pull.router)
     application.include_router(mcp.router)
