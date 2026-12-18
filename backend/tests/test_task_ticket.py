@@ -286,3 +286,15 @@ def test_marker_failures_are_visible_in_channel(
     with SessionLocal() as db:
         assert db.scalar(select(Task).where(
             Task.channel_id == channel["id"])) is None
+
+
+def test_malformed_review_and_complete_markers_feedback(
+    client, admin_headers, agent_factory
+):
+    boss, worker, channel = _setup(client, admin_headers, agent_factory)
+    _post_as(boss["id"], channel["id"], "【任务审查 #12】\n忘了写通过打回\n【/任务审查】")
+    _post_as(worker["id"], channel["id"], "【任务完成】\n忘了写单号\n【/任务完成】")
+    texts = _feedback_texts(channel["id"])
+    assert len(texts) == 2, texts
+    assert "任务审查标记未生效" in texts[0] and "通过" in texts[0]
+    assert "任务完成标记未生效" in texts[1] and "#单号" in texts[1]

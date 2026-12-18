@@ -453,9 +453,22 @@ def process_message_markers(
             for block in parse_create_blocks(message.content):
                 _create_from_block(db, channel, message, agent, block, outcome)
         if is_supervisor and wants_review:
-            for ticket_id, approved, note in parse_review_blocks(message.content):
+            review_blocks = parse_review_blocks(message.content)
+            if not review_blocks:
+                _feedback(
+                    db, channel_id,
+                    "⚠️ 任务审查标记未生效：格式不对，正确写法 "
+                    "【任务审查 #单号 通过】或【任务审查 #单号 打回】意见【/任务审查】。",
+                    outcome)
+            for ticket_id, approved, note in review_blocks:
                 _review_ticket(db, channel, message, agent, ticket_id,
                                approved, note, outcome)
+        if "【任务完成" in message.content and not parse_complete_blocks(message.content):
+            _feedback(
+                db, channel_id,
+                "⚠️ 任务完成标记未生效：格式不对，正确写法 "
+                "【任务完成 #单号】结果【/任务完成】。",
+                outcome)
         for ticket_id, result in parse_complete_blocks(message.content):
             _complete_ticket(db, channel, message, agent, ticket_id, result, outcome)
     except Exception as exc:  # noqa: BLE001 - marker failure must not swallow chat
