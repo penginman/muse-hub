@@ -134,5 +134,8 @@ export default {
   "layout.0133": "重试",
   "layout.0134": "加载中…",
   "layout.0135": "轮换令牌",
-  "layout.0136": "吊销令牌"
+  "layout.0136": "吊销令牌",
+  "layout.0137": "确认轮换？",
+  "layout.0138": "确认吊销？",
+  "layout.0139": "取消"
 } as const

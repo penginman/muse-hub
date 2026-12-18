@@ -13,6 +13,7 @@ const emit = defineEmits<{
 const access = ref<AgentApiAccess | null>(null)
 const loadFailed = ref(false)
 const busyKey = ref<string | null>(null)
+const confirming = ref<'revoke' | 'rotate' | null>(null)
 let loadSeq = 0
 
 async function load(): Promise<void> {
@@ -44,6 +45,12 @@ async function togglePermission(permission: AgentApiPermission): Promise<void> {
 
 async function runAction(action: 'revoke' | 'rotate'): Promise<void> {
   if (busyKey.value) return
+  // Revoke/rotate break the current token: require a second confirming click.
+  if (confirming.value !== action) {
+    confirming.value = action
+    return
+  }
+  confirming.value = null
   busyKey.value = action
   try {
     access.value = await agentApiAccessApi[action](props.agentId)
@@ -138,7 +145,7 @@ onMounted(load)
           class="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-xl border border-[#E4E4E8] bg-white px-2 text-[11.5px] font-medium text-[#52525B] pressable disabled:opacity-50 dark:hover:bg-white/10"
           @click="runAction('rotate')"
         >
-          <RefreshCw class="h-3.5 w-3.5" />{{ $t('layout.0135') }}
+          <RefreshCw class="h-3.5 w-3.5" />{{ confirming === 'rotate' ? $t('layout.0137') : $t('layout.0135') }}
         </button>
         <button
           type="button"
@@ -147,8 +154,15 @@ onMounted(load)
           class="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-xl border border-[#FECACA] bg-white px-2 text-[11.5px] font-medium text-[#DC2626] pressable disabled:opacity-50 dark:border-[#DC2626]/40 dark:hover:bg-[#DC2626]/10"
           @click="runAction('revoke')"
         >
-          <Ban class="h-3.5 w-3.5" />{{ $t('layout.0136') }}
+          <Ban class="h-3.5 w-3.5" />{{ confirming === 'revoke' ? $t('layout.0138') : $t('layout.0136') }}
         </button>
+        <button
+          v-if="confirming"
+          type="button"
+          data-testid="api-access-cancel"
+          class="inline-flex h-8 items-center justify-center rounded-xl px-2 text-[11.5px] font-medium text-[#8A8A93] pressable"
+          @click="confirming = null"
+        >{{ $t('layout.0139') }}</button>
       </div>
     </template>
   </div>

@@ -134,5 +134,8 @@ export default {
   "layout.0133": "Retry",
   "layout.0134": "Loading…",
   "layout.0135": "Rotate token",
-  "layout.0136": "Revoke token"
+  "layout.0136": "Revoke token",
+  "layout.0137": "Confirm rotate?",
+  "layout.0138": "Confirm revoke?",
+  "layout.0139": "Cancel"
 } as const
