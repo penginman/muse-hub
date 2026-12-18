@@ -66,12 +66,17 @@ class Agent(IdMixin, CreatedAtMixin, Base):
     )
 
     @property
-    def custom_avatar_url(self) -> str | None:
+    def hub_avatar_url(self) -> str | None:
         """Cache-busted Hub avatar URL, or None when using the native avatar."""
         if not self.custom_avatar_file_id:
             return None
         version = int(self.custom_avatar_updated_at.timestamp()) if self.custom_avatar_updated_at else 0
-        return f"/api/agents/{self.id}/custom-avatar?v={version}"
+        return f"/api/agents/{self.id}/hub-avatar?v={version}"
+
+    @property
+    def custom_avatar_url(self) -> str | None:
+        """Alias of hub_avatar_url kept for older payloads."""
+        return self.hub_avatar_url
 
     @property
     def capabilities(self) -> list[str]:

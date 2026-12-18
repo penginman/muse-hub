@@ -332,6 +332,7 @@ def get_agent(agent_id: int, db: Session = Depends(get_db)) -> dict:
     return {"data": AgentOut.model_validate(agent)}
 
 
+@router.get("/{agent_id}/hub-avatar")
 @router.get("/{agent_id}/custom-avatar")
 def get_custom_avatar(agent_id: int, db: Session = Depends(get_db)):
     """Stream the Hub custom avatar image; 404 means use the native avatar."""
@@ -346,6 +347,7 @@ def get_custom_avatar(agent_id: int, db: Session = Depends(get_db)):
     )
 
 
+@router.post("/{agent_id}/hub-avatar", response_model=Data[dict])
 @router.post("/{agent_id}/custom-avatar", response_model=Data[dict])
 async def upload_custom_avatar(
     agent_id: int, file: UploadFile = File(...), db: Session = Depends(get_db)
@@ -361,6 +363,7 @@ async def upload_custom_avatar(
     return {"data": result}
 
 
+@router.delete("/{agent_id}/hub-avatar", response_model=Data[dict])
 @router.delete("/{agent_id}/custom-avatar", response_model=Data[dict])
 async def reset_custom_avatar(agent_id: int, db: Session = Depends(get_db)) -> dict:
     """Admin resets one agent back to its native Muse avatar."""
@@ -370,6 +373,7 @@ async def reset_custom_avatar(agent_id: int, db: Session = Depends(get_db)) -> d
     return {"data": result}
 
 
+@router.post("/{agent_id}/hub-avatar/reset", response_model=Data[dict])
 @router.post("/{agent_id}/custom-avatar/reset", response_model=Data[dict])
 async def reset_custom_avatar_post(agent_id: int, db: Session = Depends(get_db)) -> dict:
     """POST alias of the reset endpoint for simple frontend buttons."""

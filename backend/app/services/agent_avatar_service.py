@@ -26,8 +26,10 @@ AVATAR_MARKER_RE = re.compile(r"【\s*(?:设置头像|换头像|更换头像)\s*
 def avatar_dict(agent: Agent) -> dict:
     """Public custom-avatar fields for agent/member payloads and broadcasts."""
     return {
+        "id": agent.id,
         "agent_id": agent.id,
         "handle": agent.handle,
+        "hub_avatar_url": agent.hub_avatar_url,
         "custom_avatar_file_id": agent.custom_avatar_file_id,
         "custom_avatar_url": agent.custom_avatar_url,
         "custom_avatar_updated_at": agent.custom_avatar_updated_at,

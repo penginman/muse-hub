@@ -29,6 +29,7 @@ def agent_summary(agent: Agent) -> dict:
         "current_step": agent.current_step,
         "progress": agent.progress,
         "last_heartbeat_at": agent.last_heartbeat_at,
+        "hub_avatar_url": agent.hub_avatar_url,
         "custom_avatar_url": agent.custom_avatar_url,
     }
 
@@ -149,6 +150,7 @@ async def broadcast_agent_status(db: Session, agent: Agent) -> None:
         "current_step": agent.current_step,
         "progress": agent.progress,
         "last_heartbeat_at": agent.last_heartbeat_at,
+        "hub_avatar_url": agent.hub_avatar_url,
         "custom_avatar_url": agent.custom_avatar_url,
     }
     for channel in agent_channels(db, agent.id):

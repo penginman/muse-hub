@@ -38,7 +38,8 @@ def _post(agent_id, channel_id, content, meta=None):
 
 def _avatar_url(client, headers, agent_id):
     data = client.get(f"/api/agents/{agent_id}", headers=headers).json()["data"]
-    return data["custom_avatar_url"]
+    assert data["hub_avatar_url"] == data["custom_avatar_url"]
+    return data["hub_avatar_url"]
 
 
 def test_marker_sets_only_own_avatar(client, admin_headers, agent_factory):
@@ -54,14 +55,14 @@ def test_marker_sets_only_own_avatar(client, admin_headers, agent_factory):
         meta={"attachments": [image]})
     assert result["agent_avatar_update"]["agent_id"] == me["id"]
     assert _avatar_url(client, admin_headers, me["id"]).startswith(
-        f"/api/agents/{me['id']}/custom-avatar?v=")
+        f"/api/agents/{me['id']}/hub-avatar?v=")
     assert _avatar_url(client, admin_headers, other["id"]) is None
     with SessionLocal() as db:
         assert db.get(Message, message_id) is not None
         assert db.get(Agent, me["id"]).custom_avatar_file_id == image["file_id"]
 
     fetched = client.get(
-        f"/api/agents/{me['id']}/custom-avatar", headers=admin_headers)
+        f"/api/agents/{me['id']}/hub-avatar", headers=admin_headers)
     assert fetched.status_code == 200
     assert fetched.content == PNG
     assert fetched.headers["content-type"].startswith("image/png")
@@ -71,7 +72,7 @@ def test_marker_sets_only_own_avatar(client, admin_headers, agent_factory):
     items = listed["items"] if isinstance(listed, dict) else listed
     mine = next(c for c in items if c["id"] == channel["id"])
     member = next(m for m in mine["members"] if m["agent_id"] == me["id"])
-    assert member["custom_avatar_url"]
+    assert member["hub_avatar_url"]
 
 
 def test_incomplete_marker_ignored_message_kept(client, admin_headers, agent_factory):
@@ -91,41 +92,41 @@ def test_incomplete_marker_ignored_message_kept(client, admin_headers, agent_fac
             assert db.get(Message, message_id).content == content
     assert _avatar_url(client, admin_headers, me["id"]) is None
     missing = client.get(
-        f"/api/agents/{me['id']}/custom-avatar", headers=admin_headers)
+        f"/api/agents/{me['id']}/hub-avatar", headers=admin_headers)
     assert missing.status_code == 404
 
 
 def test_admin_upload_and_reset(client, admin_headers, agent_factory):
     me = agent_factory(handle=f"ava-ad-{uuid.uuid4().hex[:6]}")
     uploaded = client.post(
-        f"/api/agents/{me['id']}/custom-avatar",
+        f"/api/agents/{me['id']}/hub-avatar",
         files={"file": ("face.png", PNG, "image/png")}, headers=admin_headers)
     assert uploaded.status_code == 200, uploaded.text
-    assert uploaded.json()["data"]["custom_avatar_url"]
+    assert uploaded.json()["data"]["hub_avatar_url"]
     assert _avatar_url(client, admin_headers, me["id"])
 
     bad = client.post(
-        f"/api/agents/{me['id']}/custom-avatar",
+        f"/api/agents/{me['id']}/hub-avatar",
         files={"file": ("note.txt", b"hi", "text/plain")}, headers=admin_headers)
     assert bad.status_code == 400
 
     reset = client.post(
         f"/api/agents/{me['id']}/custom-avatar/reset", headers=admin_headers)
     assert reset.status_code == 200, reset.text
-    assert reset.json()["data"]["custom_avatar_url"] is None
+    assert reset.json()["data"]["hub_avatar_url"] is None
     assert _avatar_url(client, admin_headers, me["id"]) is None
     gone = client.get(
-        f"/api/agents/{me['id']}/custom-avatar", headers=admin_headers)
+        f"/api/agents/{me['id']}/hub-avatar", headers=admin_headers)
     assert gone.status_code == 404
 
     # DELETE form works too, and unauthenticated access is refused.
-    client.post(f"/api/agents/{me['id']}/custom-avatar",
+    client.post(f"/api/agents/{me['id']}/hub-avatar",
                 files={"file": ("face.png", PNG, "image/png")},
                 headers=admin_headers)
     deleted = client.delete(
-        f"/api/agents/{me['id']}/custom-avatar", headers=admin_headers)
+        f"/api/agents/{me['id']}/hub-avatar", headers=admin_headers)
     assert deleted.status_code == 200
-    assert client.get(f"/api/agents/{me['id']}/custom-avatar").status_code == 401
+    assert client.get(f"/api/agents/{me['id']}/hub-avatar").status_code == 401
 
 
 def test_team_rules_document_avatar_marker():
