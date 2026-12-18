@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     cors_origins: str = "*"
 
     context_window_messages: int = Field(default=20, ge=2, le=100)
+    # Auto "seen" reaction added to the trigger message when a run starts;
+    # empty disables it. Env: SEEN_REACTION_EMOJI.
+    seen_reaction_emoji: str = "👀"
     # Long agent work (refactors, builds) routinely runs many minutes.
     # Only give up after this long with NO new session activity, and never
     # wait past the absolute cap. Env: MUSE_REPLY_IDLE_TIMEOUT_SECONDS /

@@ -62,7 +62,9 @@ def _tool_list_channels(db: Session, agent: Agent, args: dict) -> list[dict]:
 def _tool_get_inbox(db: Session, agent: Agent, args: dict) -> dict:
     """MCP get_inbox tool."""
     interaction_service.expire_stale(db)
-    return bridge_service.inbox(db, agent, int(args.get("limit", 10)))
+    data = bridge_service.inbox(db, agent, int(args.get("limit", 10)))
+    data.pop("_seen_message_ids", None)
+    return data
 
 
 def _tool_get_context(db: Session, agent: Agent, args: dict) -> dict:

@@ -265,8 +265,10 @@ def test_emoji_reply_becomes_reaction_and_read_marked_at_start(
         after = db.query(Message).filter_by(channel_id=channel["id"]).count()
         assert after == before  # no text bubble
         trigger = db.get(Message, trigger_id)
+        # Auto seen 👀 at run start, then the emoji-only reply 👍.
         assert trigger.meta["reactions"] == [
-            {"emoji": "👍", "by": boss["handle"], "agent_id": boss["id"]}
+            {"emoji": "👀", "by": boss["handle"], "agent_id": boss["id"]},
+            {"emoji": "👍", "by": boss["handle"], "agent_id": boss["id"]},
         ]
         db.refresh(run)
         assert run.status == "done"

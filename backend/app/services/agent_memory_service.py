@@ -225,3 +225,57 @@ def add_reactions(
             reactions.append(entry)
     saved = _save_reactions(db, message, reactions)
     return {"message_id": message_id, "reactions": saved, "message": message}
+
+
+def seen_emoji_for(agent: Agent) -> str:
+    """Configured seen emoji: per-agent signature override, else global."""
+    from app.core.config import settings
+
+    try:
+        meta = json.loads(agent.client_meta_json or "{}")
+    except (TypeError, ValueError):
+        meta = {}
+    override = str(meta.get("seen_emoji") or "").strip() if isinstance(meta, dict) else ""
+    if override and emoji_only_reactions(override) == [override]:
+        return override
+    configured = str(settings.seen_reaction_emoji or "").strip()
+    if configured and emoji_only_reactions(configured) == [configured]:
+        return configured
+    return ""
+
+
+def add_seen_reaction(db: Session, agent: Agent, trigger: Message | None) -> Message | None:
+    """Auto-ack: when a run starts, react to the trigger so admin sees it landed.
+
+    Idempotent, never creates a bubble and never routes. Returns the
+    trigger message when a reaction is present for broadcast, else None.
+    """
+    if trigger is None or trigger.sender_type == "system":
+        return None
+    if trigger.sender_type == "agent" and trigger.sender_id == agent.id:
+        return None
+    emoji = seen_emoji_for(agent)
+    if not emoji:
+        return None
+    try:
+        result = add_reactions(db, agent, trigger.channel_id, trigger.id, [emoji])
+    except Exception:  # noqa: BLE001 - ack must never block the run
+        db.rollback()
+        return None
+    return result["message"]
+
+
+def split_leading_emoji(text: str) -> tuple[list[str], str]:
+    """Split a leading emoji-only first line from a reply body.
+
+    "👀\\n正文" -> (["👀"], "正文") so the emoji becomes a reaction on the
+    trigger while the body still posts. Emoji-only replies are untouched.
+    """
+    lines = str(text or "").split("\n", 1)
+    if len(lines) != 2:
+        return [], text
+    emojis = emoji_only_reactions(lines[0].strip())
+    body = lines[1].strip("\n")
+    if not emojis or not body.strip():
+        return [], text
+    return emojis, body

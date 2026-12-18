@@ -568,7 +568,10 @@ def test_hosted_runner_broadcasts_message_created_in_realtime(client, admin_head
         assert websocket.receive_json()["type"] == "ack"
         processed = asyncio.run(hosted_runner.run_once(limit_per_agent=3))
         assert processed >= 1
+        # Seen-reaction message.updated lands first; drain to the reply.
         event = websocket.receive_json()
+        while event["event"]["kind"] != "message.created":
+            assert event["event"]["kind"] in ("message.updated", "agent.status", "agent.run")
+            event = websocket.receive_json()
         assert event["type"] == "event" and event["channel_id"] == channel["id"]
-        assert event["event"]["kind"] == "message.created"
         assert event["event"]["payload"]["content"] == "托管实时回复"

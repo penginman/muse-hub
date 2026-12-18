@@ -62,6 +62,7 @@ def _prepare_run(db, run: AgentRun, agent: Agent) -> tuple[object, str, Message 
         "tier1": len(context["tier1"]), "tier2": len(context["tier2"]), "tier3": len(context["tier3"]),
     })
     db.commit()
+    agent_memory_service.add_seen_reaction(db, agent, trigger)
     return task, lease_token, trigger, context, roster
 
 def _prompt_session_key(agent: Agent, session_id: str | None) -> str:
@@ -385,6 +386,11 @@ async def process_run(run_id: int, agent_id: int) -> None:
             if prepared is None:
                 return
             task, lease_token, trigger, context, roster = prepared
+            if trigger is not None:
+                db.refresh(trigger)
+                await manager.broadcast(
+                    run.channel_id, "message.updated",
+                    context_service.message_to_dict(trigger))
             await _broadcast_status(db, agent, task, run)
             release_connection(db)
             await asyncio.to_thread(_sync_shared_workspace, agent.id, run.channel_id)
