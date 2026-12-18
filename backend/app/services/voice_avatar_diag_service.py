@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from collections import OrderedDict
 
 import httpx
 from sqlalchemy.orm import Session
@@ -182,29 +184,94 @@ async def transcribe_audio(
     return {"agent_id": agent.id, **result}
 
 
+_PROFILE_CACHE_TTL = 300.0
+_MEDIA_CACHE_TTL = 1800.0
+_PROFILE_CACHE: dict[int, tuple[float, dict]] = {}
+_THUMB_CACHE: OrderedDict[tuple[int, str], tuple[float, bytes, str]] = OrderedDict()
+_VIDEO_CACHE: OrderedDict[tuple[int, str], tuple[float, bytes, str]] = OrderedDict()
+
+
+def _media_get(
+    store: OrderedDict[tuple[int, str], tuple[float, bytes, str]], key: tuple[int, str]
+) -> tuple[bytes, str] | None:
+    """Read one non-expired binary avatar entry from an LRU store."""
+    entry = store.get(key)
+    if entry is None:
+        return None
+    expires_at, data, media_type = entry
+    if time.monotonic() >= expires_at:
+        store.pop(key, None)
+        return None
+    store.move_to_end(key)
+    return data, media_type
+
+
+def _media_put(
+    store: OrderedDict[tuple[int, str], tuple[float, bytes, str]],
+    key: tuple[int, str],
+    data: bytes,
+    media_type: str,
+    max_items: int,
+) -> None:
+    """Store one avatar binary entry with TTL and bounded LRU eviction."""
+    store[key] = (time.monotonic() + _MEDIA_CACHE_TTL, data, media_type)
+    store.move_to_end(key)
+    while len(store) > max_items:
+        store.popitem(last=False)
+
+
+def clear_avatar_caches(agent_id: int | None = None) -> None:
+    """Invalidate cached profile/avatar entries for one agent or all agents."""
+    if agent_id is None:
+        _PROFILE_CACHE.clear()
+        _THUMB_CACHE.clear()
+        _VIDEO_CACHE.clear()
+        return
+    _PROFILE_CACHE.pop(agent_id, None)
+    for store in (_THUMB_CACHE, _VIDEO_CACHE):
+        for key in [k for k in store if k[0] == agent_id]:
+            store.pop(key, None)
+
+
 async def native_profile(db: Session, agent_id: int) -> dict:
-    """Read identity, avatar, channel status and themes for one agent."""
+    """Read identity, avatar, channel status and themes for one agent (5m cached)."""
     agent = _agent(db, agent_id)
+    cached = _PROFILE_CACHE.get(agent.id)
+    if cached and time.monotonic() < cached[0]:
+        return dict(cached[1])
     data = await _run(voice_avatar_diag.get_native_profile_bundle, agent)
-    return {"agent_id": agent.id, **data}
+    result = {"agent_id": agent.id, **data}
+    _PROFILE_CACHE[agent.id] = (time.monotonic() + _PROFILE_CACHE_TTL, result)
+    return dict(result)
 
 
 async def avatar_thumbnail(db: Session, agent_id: int, path: str) -> tuple[bytes, str]:
-    """Return a thumbnail for one avatar asset path, without exposing signed URLs."""
+    """Return a thumbnail for one avatar asset path (30m LRU cached)."""
     agent = _agent(db, agent_id)
-    return await _run(voice_avatar_diag.fetch_avatar_thumbnail, agent, path)
+    key = (agent.id, path)
+    if cached := _media_get(_THUMB_CACHE, key):
+        return cached
+    data, media_type = await _run(voice_avatar_diag.fetch_avatar_thumbnail, agent, path)
+    _media_put(_THUMB_CACHE, key, data, media_type, max_items=64)
+    return data, media_type
 
 
 async def avatar_video(db: Session, agent_id: int, path: str) -> tuple[bytes, str]:
-    """Return one avatar animation video for the identity card."""
+    """Return one avatar animation video for the identity card (30m LRU cached)."""
     agent = _agent(db, agent_id)
-    return await _run(voice_avatar_diag.fetch_avatar_video, agent, path)
+    key = (agent.id, path)
+    if cached := _media_get(_VIDEO_CACHE, key):
+        return cached
+    data, media_type = await _run(voice_avatar_diag.fetch_avatar_video, agent, path)
+    _media_put(_VIDEO_CACHE, key, data, media_type, max_items=32)
+    return data, media_type
 
 
 async def save_chat_theme(db: Session, agent_id: int, theme_id: str) -> dict:
     """Switch the Muse account chat theme after validating the id."""
     agent = _agent(db, agent_id)
     data = await _run(voice_avatar_diag.set_chat_theme, agent, theme_id)
+    _PROFILE_CACHE.pop(agent.id, None)
     logger.info(
         "native chat theme agent_id=%s theme=%s", agent.id, data.get("selected_theme_id")
     )
