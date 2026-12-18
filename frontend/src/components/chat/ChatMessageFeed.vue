@@ -242,7 +242,7 @@ defineExpose({ scrollToBottom, jumpToMessage, firstVisibleId: () => firstVisible
           <div
             v-else
             :data-msg-id="msg.id"
-            class="flex items-start gap-2.5 rounded-xl transition-[background-color,box-shadow] duration-500 min-w-0 max-w-full"
+            class="msg-row flex items-start gap-2.5 rounded-xl transition-[background-color,box-shadow] duration-500 min-w-0 max-w-full"
             :class="[msg.sender_type === 'human' ? 'flex-row-reverse' : '', isGrouped(idx) ? 'mt-1' : 'mt-4 first:mt-0', highlightedMsgId === msg.id ? 'ring-2 ring-[#2563EB]/30 bg-[#EFF6FF]/60 p-1.5 -m-1.5' : '']"
           >
             <AgentAvatar

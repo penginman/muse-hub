@@ -35,11 +35,34 @@ async function load(): Promise<void> {
 }
 
 watch(() => props.channelId, () => { open.value = false; void load() }, { immediate: true })
-watch(() => props.refreshKey, () => { void load() })
+let refreshTimer: number | null = null
+watch(() => props.refreshKey, () => {
+  // New messages can arrive in bursts; coalesce badge refreshes.
+  if (refreshTimer !== null) window.clearTimeout(refreshTimer)
+  refreshTimer = window.setTimeout(() => { refreshTimer = null; void load() }, 700)
+})
 
 async function toggle(): Promise<void> {
   open.value = !open.value
   if (open.value) await load()
+}
+
+const markingAll = ref(false)
+async function markAllRead(): Promise<void> {
+  if (!props.channelId || markingAll.value || unreadCount.value === 0) return
+  markingAll.value = true
+  const previousUnread = unreadCount.value
+  const previousRead = items.value.map((item) => item.read)
+  unreadCount.value = 0
+  for (const item of items.value) item.read = true
+  try {
+    await mentionApi.markAllRead(props.channelId)
+  } catch {
+    unreadCount.value = previousUnread
+    items.value.forEach((item, index) => { item.read = previousRead[index] })
+  } finally {
+    markingAll.value = false
+  }
 }
 
 async function pick(item: AdminMentionItem): Promise<void> {
@@ -69,6 +92,7 @@ onMounted(() => {
   document.addEventListener('keydown', onDocKeydown)
 })
 onUnmounted(() => {
+  if (refreshTimer !== null) window.clearTimeout(refreshTimer)
   document.removeEventListener('pointerdown', onDocPointerDown)
   document.removeEventListener('keydown', onDocKeydown)
 })
@@ -99,7 +123,17 @@ onUnmounted(() => {
       role="menu"
       :aria-label="$t('chat.0254')"
     >
-      <span class="block border-b border-[#ECECEF] px-3 py-2 text-[12px] font-semibold text-[#111113]">{{ $t('chat.0251') }}</span>
+      <span class="flex items-center justify-between gap-2 border-b border-[#ECECEF] px-3 py-2">
+        <span class="text-[12px] font-semibold text-[#111113]">{{ $t('chat.0251') }}</span>
+        <button
+          v-if="unreadCount > 0"
+          type="button"
+          data-testid="mentions-read-all"
+          class="shrink-0 rounded-full px-2 py-1 text-[11px] font-medium text-[#92400E] hover:bg-[#FEF3C7] disabled:opacity-50 pressable dark:text-[#FCD34D] dark:hover:bg-[#92400E]/30"
+          :disabled="markingAll"
+          @click="markAllRead"
+        >{{ $t('chat.0256') }}</button>
+      </span>
       <span v-if="items.length === 0" class="block px-3 py-6 text-center text-[11.5px] text-[#8A8A93]">{{ $t('chat.0252') }}</span>
       <span v-else class="block max-h-[320px] overflow-y-auto feishu-scroll">
         <button

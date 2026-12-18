@@ -5,6 +5,7 @@ import type { AgentOut } from '@/types/muse'
 
 const { liveStatus } = vi.hoisted(() => ({ liveStatus: vi.fn() }))
 vi.mock('@/api/channels', () => ({ channelApi: { liveStatus } }))
+import { clearLiveRunsFetchCache } from '@/composables/useLiveRuns'
 
 const agent = (id: number, displayName: string) => ({
   id, handle: `muse-${id}`, display_name: displayName, role: 'dev',
@@ -21,6 +22,7 @@ const run = (overrides: Record<string, unknown>) => ({
 
 describe('ExecutionStatusPane 执行动态', () => {
   beforeEach(() => {
+    clearLiveRunsFetchCache()
     liveStatus.mockReset()
   })
 

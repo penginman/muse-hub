@@ -135,6 +135,8 @@ function retryImage(key: string) {
           v-if="it.att.kind === 'image' && !failedKeys.includes(it.att.file_id)"
           :src="mediaSrc(it.att)"
           :alt="it.att.filename"
+          loading="lazy"
+          decoding="async"
           class="block w-full max-h-40 object-cover bg-white cursor-zoom-in border-b border-[#EAEAEF]"
           @click="emit('previewImage', mediaSrc(it.att))"
           @error="markFailed(it.att.file_id)"

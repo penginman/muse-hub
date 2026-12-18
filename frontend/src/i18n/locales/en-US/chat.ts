@@ -253,5 +253,6 @@ export default {
   "chat.0252": "No @admin mentions",
   "chat.0253": "{0} unread @admin mentions",
   "chat.0254": "@admin mentions",
-  "chat.0255": "Discussing @ mentions? Use \@handle or `code` so nobody is triggered"
+  "chat.0255": "Discussing @ mentions? Use \@handle or `code` so nobody is triggered",
+  "chat.0256": "Mark all as read"
 } as const

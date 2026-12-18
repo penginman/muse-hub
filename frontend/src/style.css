@@ -521,3 +521,9 @@ button, a, select, input, textarea {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Long chat histories: skip layout/paint for off-screen message rows. */
+.msg-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+}

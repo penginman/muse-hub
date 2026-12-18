@@ -48,6 +48,7 @@ export function normalizeAdminMentions(payload: unknown): AdminMentionsResult {
  * Contract:
  *   GET  /api/channels/{channel_id}/mentions/me       -> {items, unread_count}
  *   POST /api/channels/{channel_id}/mentions/me/read  {message_id}
+ *   POST /api/channels/{channel_id}/mentions/me/read-all
  */
 export const mentionApi = {
   listMine: async (channelId: number): Promise<AdminMentionsResult> =>
@@ -57,4 +58,6 @@ export const mentionApi = {
       method: 'POST',
       body: JSON.stringify({ message_id: messageId }),
     }),
+  markAllRead: (channelId: number) =>
+    apiRequest<unknown>(`/api/channels/${channelId}/mentions/me/read-all`, { method: 'POST' }),
 }
