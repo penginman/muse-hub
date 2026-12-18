@@ -10,6 +10,7 @@ import { ApiError } from '@/api/client'
 import type { AgentOut, ChannelOut, MessageAttachment, MessageOut } from '@/types/muse'
 import { applyMentionSelection, mentionQuery, mentionCandidatesFor, slashQuery, slashCandidatesFor, type SlashCommand } from '@/utils/chatComposer'
 import { useFileDropUpload } from '@/composables/useFileDropUpload'
+import { loadComposerDrafts, saveComposerDrafts } from '@/utils/composerDrafts'
 const props = defineProps<{
   channel: ChannelOut | null
   channelMembers: AgentOut[]
@@ -27,7 +28,7 @@ const emit = defineEmits<{
   (e: 'toggleMute'): void
   (e: 'toast', payload: { text: string; tone: 'info' | 'success' | 'error' }): void
 }>()
-const draftsByChannel = ref<Record<number, string>>({})
+const draftsByChannel = ref<Record<number, string>>(loadComposerDrafts())
 const draft = computed({ get: () => props.channel ? draftsByChannel.value[props.channel.id] ?? '' : '', set: (text: string) => { if (props.channel) draftsByChannel.value[props.channel.id] = text } })
 const mentionOpen = ref(false)
 const mentionIndex = ref(0)
@@ -59,6 +60,15 @@ const mentionMatch = computed(() => mentionQuery(draft.value))
 const mentionCandidates = computed(() => mentionCandidatesFor(props.channelMembers, mentionMatch.value))
 const slashMatch = computed(() => slashQuery(draft.value))
 const slashCandidates = computed(() => slashCandidatesFor(slashMatch.value))
+let draftSaveTimer: number | null = null
+watch(draftsByChannel, (value) => {
+  // Debounce writes; typing should not hit localStorage on every keystroke.
+  if (draftSaveTimer !== null) window.clearTimeout(draftSaveTimer)
+  draftSaveTimer = window.setTimeout(() => {
+    draftSaveTimer = null
+    saveComposerDrafts(value)
+  }, 300)
+}, { deep: true })
 watch(draft, (value) => {
   mentionOpen.value = props.channel?.channel_type === 'group' && mentionMatch.value !== null
   slashOpen.value = /^\/([a-z]*)$/i.test(value)
@@ -238,7 +248,11 @@ function submitMessage() {
   mentionOpen.value = false
   slashOpen.value = false
 }
-onBeforeUnmount(() => { expiryTimers.forEach((t) => window.clearTimeout(t)); expiryTimers.clear() })
+onBeforeUnmount(() => {
+  expiryTimers.forEach((t) => window.clearTimeout(t)); expiryTimers.clear()
+  if (draftSaveTimer !== null) window.clearTimeout(draftSaveTimer)
+  saveComposerDrafts(draftsByChannel.value)
+})
 defineExpose({ insertText, setQuote, uploadFiles })
 </script>
 

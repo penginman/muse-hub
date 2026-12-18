@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import ChatComposer from '@/components/chat/ChatComposer.vue'
 import VoiceDictationButton from '@/components/chat/VoiceDictationButton.vue'
 import type { AgentOut, ChannelOut, MessageAttachment, MessageOut } from '@/types/muse'
+import { COMPOSER_DRAFTS_KEY, loadComposerDrafts, saveComposerDrafts } from '@/utils/composerDrafts'
 
 const upload = vi.fn()
 vi.mock('@/api/media', () => ({ mediaApi: { upload: (...args: unknown[]) => upload(...args) } }))
@@ -22,6 +23,7 @@ const humanMessage = (id: number, content: string): MessageOut => ({
 
 describe('ChatComposer 输入与多频道隔离', () => {
   beforeEach(() => {
+    localStorage.clear()
     upload.mockReset()
     upload.mockImplementation(async (file: File) => attachment(file.name))
   })
@@ -192,5 +194,37 @@ describe('ChatComposer 输入与多频道隔离', () => {
     expect(upload).toHaveBeenCalledWith(file)
     expect(wrapper.text()).not.toContain('松开即可上传附件')
     wrapper.unmount()
+  })
+
+  it('草稿按频道存本地，刷新/重挂载后恢复，发送成功后清除', async () => {
+    vi.useFakeTimers()
+    const first = mount(ChatComposer, { props: { channel: channel(1), channelMembers: [agent], messages: [] } })
+    await first.get('textarea').setValue('没发出去的草稿')
+    await vi.advanceTimersByTimeAsync(350)
+    expect(loadComposerDrafts()).toEqual({ 1: '没发出去的草稿' })
+    first.unmount()
+
+    // Simulate refresh: a fresh mount restores the draft for its channel only.
+    const second = mount(ChatComposer, { props: { channel: channel(2), channelMembers: [agent], messages: [] } })
+    expect(second.get('textarea').element.value).toBe('')
+    await second.setProps({ channel: channel(1) })
+    expect(second.get('textarea').element.value).toBe('没发出去的草稿')
+
+    await second.get('[aria-label="发送消息"]').trigger('click')
+    expect((second.emitted('send') as unknown[][]).length).toBe(1)
+    await second.setProps({ messages: [humanMessage(9, '没发出去的草稿')] })
+    await vi.advanceTimersByTimeAsync(350)
+    expect(second.get('textarea').element.value).toBe('')
+    expect(loadComposerDrafts()).toEqual({})
+    second.unmount()
+  })
+
+  it('草稿存储容错：坏数据忽略、空草稿不落盘', () => {
+    localStorage.setItem(COMPOSER_DRAFTS_KEY, '{broken json')
+    expect(loadComposerDrafts()).toEqual({})
+    saveComposerDrafts({ 1: '', 2: '保留' })
+    expect(loadComposerDrafts()).toEqual({ 2: '保留' })
+    saveComposerDrafts({})
+    expect(localStorage.getItem(COMPOSER_DRAFTS_KEY)).toBeNull()
   })
 })
