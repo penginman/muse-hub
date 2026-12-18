@@ -166,6 +166,15 @@ def create_ticket(
             Task.title == title,
             Task.assignee_agent_id == assignee.id,
         ))
+        if existing is None:
+            # Bare-block quote/repeat guard: same title+assignee still open
+            # in this channel is the same ticket, not a new one.
+            existing = db.scalar(select(Task).where(
+                Task.channel_id == channel.id,
+                Task.title == title,
+                Task.assignee_agent_id == assignee.id,
+                Task.status.in_(OPEN_RAW_STATUSES),
+            ).order_by(Task.id.desc()))
         if existing is not None:
             card = db.get(Message, _card_message_id(db, existing.id))
             run = db.scalar(select(AgentRun).where(
@@ -266,6 +275,41 @@ def parse_bare_create_blocks(content: str) -> list[dict]:
          "detail": m.group(3).strip()}
         for m in _BARE_CREATE_RE.finditer(content or "")
         if m.group(1).strip() and m.group(3).strip()
+    ]
+
+
+_BARE_COMPLETE_RE = re.compile(
+    r"(?:^|\n)任务完成\s*#\s*(\d+)\s*\n(.*?)(?=\n任务(?:完成|审查)\s*#|\n【任务|$)",
+    re.DOTALL,
+)
+_BARE_REVIEW_RE = re.compile(
+    r"(?:^|\n)任务审查\s*#\s*(\d+)\s*(通过|批准|打回|驳回|approve|reject)\s*(?:\n(.*))?(?=\n任务(?:完成|审查)\s*#|\n【任务|$)",
+    re.DOTALL | re.IGNORECASE,
+)
+_FENCE_RE = re.compile(r"```.*?```|~~~.*?~~~", re.DOTALL)
+
+
+def _unquoted(content: str) -> str:
+    """Drop fenced code and quoted lines so discussion never triggers."""
+    text = _FENCE_RE.sub("", content or "")
+    return "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith(">"))
+
+
+def parse_bare_complete_blocks(content: str) -> list[tuple[int, str]]:
+    """Plain `任务完成 #id` line + result, when bracket markers are stripped."""
+    return [
+        (int(m.group(1)), m.group(2).strip())
+        for m in _BARE_COMPLETE_RE.finditer(_unquoted(content))
+    ]
+
+
+def parse_bare_review_blocks(content: str) -> list[tuple[int, bool, str]]:
+    """Plain `任务审查 #id 通过|打回` line + note."""
+    return [
+        (int(m.group(1)), m.group(2).lower() in _APPROVE_WORDS,
+         (m.group(3) or "").strip())
+        for m in _BARE_REVIEW_RE.finditer(_unquoted(content))
     ]
 
 
@@ -455,6 +499,15 @@ def _create_block_problems(content: str) -> list[str]:
     return problems
 
 
+def _bare_blocks(content: str):
+    """Bare fallbacks, only when the bracket marker is absent."""
+    return (
+        parse_bare_create_blocks(content) if "【任务单】" not in content else [],
+        parse_bare_complete_blocks(content) if "【任务完成" not in content else [],
+        parse_bare_review_blocks(content) if "【任务审查" not in content else [],
+    )
+
+
 def process_message_markers(
     db: Session, channel: Channel, message: Message, agent: Agent
 ) -> dict:
@@ -470,18 +523,16 @@ def process_message_markers(
     }
     if channel.channel_type != "group" or not message.content:
         return outcome
-    bare_blocks = (
-        parse_bare_create_blocks(message.content)
-        if "【任务单】" not in message.content else []
-    )
-    if "【任务" not in message.content and not bare_blocks:
+    bare_blocks, bare_complete, bare_review = _bare_blocks(message.content)
+    if "【任务" not in message.content and not (
+            bare_blocks or bare_complete or bare_review):
         return outcome
     channel_id = channel.id
     try:
         supervisor = shared_workspace_service.supervisor_agent(db, channel)
         is_supervisor = _is_ticket_supervisor(db, channel, agent)
         wants_create = "【任务单】" in message.content or bool(bare_blocks)
-        wants_review = "【任务审查" in message.content
+        wants_review = "【任务审查" in message.content or bool(bare_review)
         if (wants_create or wants_review) and not is_supervisor:
             who = f"@{supervisor.handle}" if supervisor else "（未设置）"
             _feedback(
@@ -499,7 +550,7 @@ def process_message_markers(
             for block in [*parse_create_blocks(message.content), *bare_blocks]:
                 _create_from_block(db, channel, message, agent, block, outcome)
         if is_supervisor and wants_review:
-            review_blocks = parse_review_blocks(message.content)
+            review_blocks = [*parse_review_blocks(message.content), *bare_review]
             if not review_blocks:
                 _feedback(
                     db, channel_id,
@@ -515,7 +566,8 @@ def process_message_markers(
                 "⚠️ 任务完成标记未生效：格式不对，正确写法 "
                 "【任务完成 #单号】结果【/任务完成】。",
                 outcome)
-        for ticket_id, result in parse_complete_blocks(message.content):
+        for ticket_id, result in [
+                *parse_complete_blocks(message.content), *bare_complete]:
             _complete_ticket(db, channel, message, agent, ticket_id, result, outcome)
     except Exception as exc:  # noqa: BLE001 - marker failure must not swallow chat
         db.rollback()
