@@ -4,9 +4,8 @@ import MessageBubble from '@/components/chat/MessageBubble.vue'
 import { SPEECH_MESSAGES } from '@/api/voiceAvatarDiag'
 import type { MessageOut } from '@/types/messages'
 
-const toggleNativeReactionMock = vi.fn()
-vi.mock('@/api/realtimeSessions', () => ({
-  toggleNativeReaction: (...args: unknown[]) => toggleNativeReactionMock(...args),
+vi.mock('@/api/channels', () => ({
+  channelApi: { toggleReaction: vi.fn(async () => ({ reactions: [] })) },
 }))
 
 const AUDIO_BYTES = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45])
@@ -278,19 +277,11 @@ describe('MessageBubble 原生朗读', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('表情回应支持多选同步后端返回的 reactions 并从 meta 恢复选中态', async () => {
-    toggleNativeReactionMock.mockReset()
-    toggleNativeReactionMock.mockResolvedValueOnce({ message_id: 'nm-1', emoji: '❤️', toggled: true, reactions: ['👍', '❤️'] })
-    const { wrapper } = mountBubble(
-      agentMessage({ meta: { native_message_id: 'nm-1', reactions: ['👍'] } }),
-    )
-    expect(wrapper.get('[aria-label="添加回应 👍"]').attributes('aria-pressed')).toBe('true')
-    expect(wrapper.get('[aria-label="添加回应 ❤️"]').attributes('aria-pressed')).toBe('false')
 
-    await wrapper.get('[aria-label="添加回应 ❤️"]').trigger('click')
-    await flushPromises()
-    expect(toggleNativeReactionMock).toHaveBeenCalledWith(3, 'nm-1', '❤️')
-    expect(wrapper.get('[aria-label="添加回应 👍"]').attributes('aria-pressed')).toBe('true')
-    expect(wrapper.get('[aria-label="添加回应 ❤️"]').attributes('aria-pressed')).toBe('true')
+  it('深色气泡带 bubble-dark 类，选中文字高亮不与黑底融为一体', () => {
+    const human = mountBubble(agentMessage({ sender_type: 'human', sender_id: null, content: '选中我试试' }))
+    expect(human.wrapper.find('.bubble-dark').exists()).toBe(true)
+    const agent = mountBubble(agentMessage({ content: '浅色气泡' }))
+    expect(agent.wrapper.find('.bubble-dark').exists()).toBe(false)
   })
 })

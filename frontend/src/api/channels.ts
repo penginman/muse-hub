@@ -6,6 +6,7 @@ import type {
   ContextItemOut,
   LiveRunItemOut,
   MessageOut,
+  MessageReaction,
   PageData,
   SharedWorkspaceOut,
   ThreadOut,
@@ -136,4 +137,9 @@ export const channelApi = {
     apiRequest<SharedWorkspaceOut>(`/api/channels/${channelId}/shared-workspace`),
   liveStatus: (channelId: number) =>
     apiRequest<{ channel_id: number; items: LiveRunItemOut[]; total: number }>(`/api/channels/${channelId}/live-status`),
+  toggleReaction: (channelId: number, messageId: number, emoji: string) =>
+    apiRequest<MessageOut | { reactions?: Array<string | MessageReaction> }>(
+      `/api/channels/${channelId}/messages/${messageId}/reactions`,
+      { method: 'POST', body: JSON.stringify({ emoji }) },
+    ),
 }

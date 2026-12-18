@@ -321,6 +321,19 @@ body {
   background: rgba(24, 24, 27, 0.10);
 }
 
+[data-theme='dark'] ::selection {
+  background: rgba(244, 244, 245, 0.28);
+}
+
+/* Dark bubbles (black background, white text): the global selection color
+   would turn selected text near-black on near-black. Use a light highlight
+   with dark text so the selection stays readable in both themes. */
+.bubble-dark::selection,
+.bubble-dark ::selection {
+  color: #18181B;
+  background: #FDE68A;
+}
+
 :where(button, a, input, textarea, select, [tabindex]):focus-visible {
   outline: 2px solid rgba(51, 112, 255, 0.45);
   outline-offset: 1px;

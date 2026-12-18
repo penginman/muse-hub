@@ -277,6 +277,7 @@ defineExpose({ scrollToBottom, jumpToMessage, firstVisibleId: () => firstVisible
               <MessageBubble
                 v-else
                 :msg="msg"
+                :agents="agents"
                 @quote="onQuote"
                 @pin-memory="emit('pinMessage', $event)"
                 @delete="emit('deleteMessage', $event)"

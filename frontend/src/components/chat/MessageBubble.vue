@@ -10,13 +10,13 @@ import {
   SpeakError,
   type SpeechPlayback,
 } from '@/api/voiceAvatarDiag'
-import { toggleNativeReaction } from '@/api/realtimeSessions'
 import MessageActionBar from '@/components/chat/MessageActionBar.vue'
 import MessageAttachmentGrid from '@/components/chat/MessageAttachmentGrid.vue'
+import MessageReactions from '@/components/chat/MessageReactions.vue'
 import { parseMarkdownBlocks } from '@/utils/markdown'
-import type { MessageOut } from '@/types/muse'
+import type { AgentOut, MessageOut } from '@/types/muse'
 
-const props = defineProps<{ msg: MessageOut }>()
+const props = defineProps<{ msg: MessageOut; agents?: AgentOut[] }>()
 
 const emit = defineEmits<{
   (e: 'quote', msg: MessageOut): void
@@ -52,43 +52,6 @@ let speakSeq = 0
 const canSpeak = computed(
   () => props.msg.sender_type === 'agent' && Boolean(props.msg.sender_id) && displayContent.value.trim().length > 0,
 )
-const REACTIONS = ['👍', '❤️', '😂', '🎉']
-const nativeMessageId = computed(() => String(props.msg.meta?.native_message_id || ''))
-const reactions = ref<string[]>([])
-const reactingEmoji = ref('')
-const reactError = ref('')
-let reactSeq = 0
-
-watch(
-  () => [props.msg.id, props.msg.meta?.reactions] as const,
-  ([id, saved], prev) => {
-    reactions.value = Array.isArray(saved) ? [...saved] : []
-    if (prev && prev[0] !== id) { reactSeq += 1; reactingEmoji.value = ''; reactError.value = '' }
-  },
-  { immediate: true },
-)
-async function react(emoji: string): Promise<void> {
-  const agentId = props.msg.sender_id
-  const targetId = nativeMessageId.value
-  if (!agentId || !targetId || reactingEmoji.value) return
-  const seq = ++reactSeq
-  reactingEmoji.value = emoji
-  reactError.value = ''
-  try {
-    const res = await toggleNativeReaction(agentId, targetId, emoji)
-    if (seq !== reactSeq) return
-    const next = Array.isArray(res?.reactions)
-      ? res.reactions
-      : reactions.value.includes(emoji) ? reactions.value.filter((item) => item !== emoji) : [...reactions.value, emoji]
-    reactions.value = next
-    if (props.msg.meta) props.msg.meta.reactions = [...next]
-  } catch (error) {
-    if (seq === reactSeq) reactError.value = error instanceof Error ? error.message : i18nText("chat.0196")
-  } finally {
-    if (seq === reactSeq) reactingEmoji.value = ''
-  }
-}
-
 /** Drop any in-flight request and playback, releasing audio resources. */
 function releaseSpeech(): void {
   speechAbort?.abort()
@@ -178,14 +141,14 @@ async function copyCode(val: string, idx: number) {
   copiedCodeIdx.value = idx
   window.setTimeout(() => (copiedCodeIdx.value = null), 1500)
 }
-defineExpose({ toggleSpeak, react })
+defineExpose({ toggleSpeak })
 </script>
 
 <template>
   <div tabindex="0" class="group/msg relative inline-block max-w-[92%] sm:max-w-[82%] space-y-1.5 focus:outline-none" :class="isHuman ? 'text-left' : ''">
     <div
       v-if="msg.msg_type === 'secret_receipt' || receipt"
-      class="rounded-2xl border border-[#2A2C34] bg-[#18181B] text-white px-4 py-3 max-w-full sm:max-w-[440px] space-y-1.5 break-words"
+      class="bubble-dark rounded-2xl border border-[#2A2C34] bg-[#18181B] text-white px-4 py-3 max-w-full sm:max-w-[440px] space-y-1.5 break-words"
     >
       <div class="flex items-center gap-2 text-xs font-medium text-[#A1A1AA]">
         <Lock class="w-3.5 h-3.5 shrink-0" />
@@ -203,7 +166,7 @@ defineExpose({ toggleSpeak, react })
       class="rounded-[18px] px-3.5 py-2.5 text-[14px] leading-[1.6] break-words text-pretty space-y-2 max-w-full min-w-0 overflow-hidden [&_a]:break-all [&_code]:break-all"
       :class="
         isHuman
-          ? 'rounded-br-[5px] bg-[#18181B] text-white [&_strong]:text-white [&_a]:text-[#93C5FD] [&_code]:bg-white/15 [&_code]:text-white'
+          ? 'bubble-dark rounded-br-[5px] bg-[#18181B] text-white [&_strong]:text-white [&_a]:text-[#93C5FD] [&_code]:bg-white/15 [&_code]:text-white'
           : 'rounded-bl-[5px] bg-[#F5F5F7] text-[#111113] [&_a]:text-[#2563EB]'
       "
     >
@@ -267,11 +230,9 @@ defineExpose({ toggleSpeak, react })
       <button v-if="canSpeak" type="button" class="inline-flex items-center gap-1 h-10 sm:h-7 px-2 rounded-lg text-[11px] text-[#8A8A93] hover:bg-[#F1F1F3] hover:text-[#111113] pressable" :class="speaking ? 'text-[#111113] bg-[#F1F1F3]' : ''" @click="toggleSpeak">
         <Square v-if="speaking" class="w-3 h-3" /><Volume2 v-else class="w-3 h-3" />{{ speaking ? $t('agents.0281') : $t('chat.0208') }}
       </button>
-      <template v-if="nativeMessageId && msg.sender_id">
-        <button v-for="emoji in REACTIONS" :key="emoji" type="button" :disabled="Boolean(reactingEmoji)" :aria-pressed="reactions.includes(emoji)" class="h-7 px-1.5 rounded-full border text-[12px] leading-none transition pressable inline-flex items-center justify-center" :class="reactions.includes(emoji) ? 'border-[#18181B]/25 bg-[#F1F1F3] text-[#111113] dark:border-white/25 dark:bg-white/10' : 'border-transparent hover:bg-[#F1F1F3] dark:hover:bg-white/10'" :aria-label="$t('chat.0209', { 0: emoji })" @click="react(emoji)">{{ emoji }}</button>
-      </template>
+      <MessageReactions :msg="msg" :agents="agents" />
       <MessageActionBar :msg="msg" :is-human="isHuman" @quote="emit('quote', $event)" @pin-memory="emit('pinMemory', $event)" @delete="emit('delete', $event)" @create-task="emit('createTask', $event)" />
     </div>
-    <p v-if="speakError || reactError" class="text-[11px] text-[#DC2626]">{{ speakError || reactError }}</p>
+    <p v-if="speakError" class="text-[11px] text-[#DC2626]">{{ speakError }}</p>
   </div>
 </template>
