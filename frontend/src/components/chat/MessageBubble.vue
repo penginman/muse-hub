@@ -148,7 +148,7 @@ defineExpose({ toggleSpeak })
   <div tabindex="0" class="group/msg relative inline-block max-w-[92%] sm:max-w-[82%] space-y-1.5 focus:outline-none" :class="isHuman ? 'text-left' : ''">
     <div
       v-if="msg.msg_type === 'secret_receipt' || receipt"
-      class="rounded-2xl border border-[#2A2C34] bg-[#18181B] text-white px-4 py-3 max-w-full sm:max-w-[440px] space-y-1.5 break-words"
+      class="bubble-dark rounded-2xl border border-[#2A2C34] bg-[#18181B] text-white px-4 py-3 max-w-full sm:max-w-[440px] space-y-1.5 break-words"
     >
       <div class="flex items-center gap-2 text-xs font-medium text-[#A1A1AA]">
         <Lock class="w-3.5 h-3.5 shrink-0" />
@@ -166,7 +166,7 @@ defineExpose({ toggleSpeak })
       class="rounded-[18px] px-3.5 py-2.5 text-[14px] leading-[1.6] break-words text-pretty space-y-2 max-w-full min-w-0 overflow-hidden [&_a]:break-all [&_code]:break-all"
       :class="
         isHuman
-          ? 'rounded-br-[5px] bg-[#18181B] text-white [&_strong]:text-white [&_a]:text-[#93C5FD] [&_code]:bg-white/15 [&_code]:text-white'
+          ? 'bubble-dark rounded-br-[5px] bg-[#18181B] text-white [&_strong]:text-white [&_a]:text-[#93C5FD] [&_code]:bg-white/15 [&_code]:text-white'
           : 'rounded-bl-[5px] bg-[#F5F5F7] text-[#111113] [&_a]:text-[#2563EB]'
       "
     >

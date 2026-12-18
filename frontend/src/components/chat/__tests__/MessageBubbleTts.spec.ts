@@ -277,4 +277,11 @@ describe('MessageBubble 原生朗读', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+
+  it('深色气泡带 bubble-dark 类，选中文字高亮不与黑底融为一体', () => {
+    const human = mountBubble(agentMessage({ sender_type: 'human', sender_id: null, content: '选中我试试' }))
+    expect(human.wrapper.find('.bubble-dark').exists()).toBe(true)
+    const agent = mountBubble(agentMessage({ content: '浅色气泡' }))
+    expect(agent.wrapper.find('.bubble-dark').exists()).toBe(false)
+  })
 })
