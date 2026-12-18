@@ -70,8 +70,12 @@ class Agent(IdMixin, CreatedAtMixin, Base):
         """Cache-busted Hub avatar URL, or None when using the native avatar."""
         if not self.custom_avatar_file_id:
             return None
-        version = int(self.custom_avatar_updated_at.timestamp()) if self.custom_avatar_updated_at else 0
-        return f"/api/agents/{self.id}/hub-avatar?v={version}"
+        stamp = (
+            int(self.custom_avatar_updated_at.timestamp() * 1000)
+            if self.custom_avatar_updated_at else 0
+        )
+        # Millisecond stamp + file id: same-second swaps never serve stale.
+        return f"/api/agents/{self.id}/hub-avatar?v={stamp}-{self.custom_avatar_file_id[:8]}"
 
     @property
     def custom_avatar_url(self) -> str | None:
