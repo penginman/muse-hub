@@ -21,6 +21,23 @@ export interface ChannelOut {
   members: ChannelMemberOut[]
 }
 
+export interface SharedWorkspaceFile {
+  name: string
+  content: string
+  updated_at: string | null
+}
+
+export interface SharedWorkspaceSync {
+  status: string
+  last_synced_at: string | null
+  error: string | null
+}
+
+export interface SharedWorkspaceOut {
+  files: SharedWorkspaceFile[]
+  sync: SharedWorkspaceSync
+}
+
 export interface ThreadOut {
   id: number
   channel_id: number

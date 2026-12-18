@@ -73,5 +73,20 @@ export default {
   "layout.0072": "角色卡模板库（一键赋予人设）",
   "layout.0073": "系统设置与手机告警 Webhook",
   "layout.0074": "新建群聊或接入 Muse",
-  "layout.0075": "正在连接 Muse Hub..."
+  "layout.0075": "正在连接 Muse Hub...",
+  "layout.0076": "工作区",
+  "layout.0077": "共享工作区",
+  "layout.0078": "同步状态",
+  "layout.0079": "最后同步",
+  "layout.0080": "尚未同步",
+  "layout.0081": "已同步",
+  "layout.0082": "同步中",
+  "layout.0083": "同步失败",
+  "layout.0084": "加载共享工作区失败",
+  "layout.0085": "暂无文件",
+  "layout.0086": "文件内容为空",
+  "layout.0087": "更新于 {0}",
+  "layout.0088": "选择文件查看内容",
+  "layout.0089": "未选择频道",
+  "layout.0090": "重试"
 } as const

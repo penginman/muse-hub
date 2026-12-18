@@ -73,5 +73,20 @@ export default {
   "layout.0072": "Role card template library (apply a persona in one click)",
   "layout.0073": "System settings & mobile alert Webhook",
   "layout.0074": "New group chat or connect a Muse",
-  "layout.0075": "Connecting to Muse Hub..."
+  "layout.0075": "Connecting to Muse Hub...",
+  "layout.0076": "Workspace",
+  "layout.0077": "Shared workspace",
+  "layout.0078": "Sync status",
+  "layout.0079": "Last synced",
+  "layout.0080": "Not synced yet",
+  "layout.0081": "Synced",
+  "layout.0082": "Syncing",
+  "layout.0083": "Sync failed",
+  "layout.0084": "Failed to load shared workspace",
+  "layout.0085": "No files yet",
+  "layout.0086": "This file is empty",
+  "layout.0087": "Updated {0}",
+  "layout.0088": "Select a file to view its contents",
+  "layout.0089": "No channel selected",
+  "layout.0090": "Retry"
 } as const
