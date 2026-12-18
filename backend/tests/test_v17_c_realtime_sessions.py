@@ -373,11 +373,17 @@ def test_v17c_reaction_returns_and_persists_meta_reactions(v17c_client, v17c_age
         headers=admin_headers,
     )
     assert response.status_code == 200, response.text
-    assert response.json()["data"]["reactions"] == ["👍", "❤️"]
+    assert response.json()["data"]["reactions"] == [
+        {"emoji": "👍", "by": "", "agent_id": None},
+        {"emoji": "❤️", "by": "", "agent_id": None},
+    ]
 
     db = SessionLocal()
     try:
         saved = db.query(Message).filter(Message.id == msg_id).first()
-        assert saved.meta["reactions"] == ["👍", "❤️"]
+        assert saved.meta["reactions"] == [
+            {"emoji": "👍", "by": "", "agent_id": None},
+            {"emoji": "❤️", "by": "", "agent_id": None},
+        ]
     finally:
         db.close()

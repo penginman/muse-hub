@@ -5,7 +5,7 @@ from app.models.base import Base, utcnow
 from app.models.channels import Channel, ChannelMember
 from app.models.context import ContextItem
 from app.models.interactions import InteractionRequest
-from app.models.messages import Message
+from app.models.messages import Message, normalize_reactions
 from app.models.personal_memory import PersonalMemory
 from app.models.role_preset import RolePreset
 from app.models.routing import RoutingDecision
@@ -38,4 +38,5 @@ __all__ = [
     "Thread",
     "User",
     "utcnow",
+    "normalize_reactions",
 ]

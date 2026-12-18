@@ -111,6 +111,10 @@ def _history_messages(agent: Agent, context: dict, trigger_id: int | None = None
 def _system_prompt(agent: Agent, context: dict) -> str:
     """Build a compact system prompt from persona, rules and memory."""
     parts = [agent.system_prompt or f"你是 Muse Hub 的智能体 @{agent.handle}，请简洁回答问题。"]
+    parts.append(
+        "被提到或派活、只需示意收到时，只回一个贴合语境的表情（不限定种类，可以有趣味有灵性），"
+        "不要发文字客套；需要实质答复或执行时再正常回复。"
+    )
     rules = [_clip_text(item.get("content"), 120) for item in (context.get("tier1") or [])[:5]]
     if rules:
         parts.append("【长期规则】\n" + "\n".join(f"- {rule}" for rule in rules if rule))
