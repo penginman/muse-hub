@@ -23,11 +23,23 @@ COOLDOWN_SECONDS = 3
 ADMIN_HANDLE = "admin"  # human owner mention: recorded, never routed to an agent
 
 
+FENCED_CODE_RE = re.compile(r"(?ms)^[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n.*?^[ \t]{0,3}\1[ \t]*$|^[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n.*\Z")
+INLINE_CODE_RE = re.compile(r"(`+)(.+?)\1", re.S)
+ESCAPED_MENTION_RE = re.compile(r"(?<!\\)((?:\\\\)*)\\@")
+
+
+def _mention_scan_text(content: str) -> str:
+    r"""Blank code spans/fences and \@ escapes so discussing a handle never wakes it."""
+    text = FENCED_CODE_RE.sub(lambda m: "\n" * m.group(0).count("\n"), content or "")
+    text = INLINE_CODE_RE.sub(" ", text)
+    return ESCAPED_MENTION_RE.sub(r"\1 ", text)
+
+
 def _is_pure_ack(content: str) -> bool:
     """Detect short courtesy-only agent acknowledgments that should not wake mentioned peers."""
     if "?" in (content or "") or "？" in (content or ""):
         return False
-    stripped = MENTION_RE.sub("", content or "")
+    stripped = MENTION_RE.sub("", _mention_scan_text(content))
     cleaned = re.sub(r"^[\s,，:：。.!！~\-]+|[\s,，:：。.!！~\-]+$", "", stripped)
     return 0 < len(cleaned) <= 18 and bool(PURE_ACK_RE.fullmatch(cleaned))
 MAX_AUTO_TARGETS = 2
@@ -35,9 +47,13 @@ AUTO_CONTINUATION_TRIGGER_TYPES = ("mention", "router", "discuss")
 
 
 def parse_mentions(content: str) -> list[str]:
-    """Extract unique lowercase @handles, keeping the special @all token."""
+    r"""Extract unique lowercase @handles, keeping the special @all token.
+
+    Handles inside code fences/spans and \@-escaped handles are discussion,
+    not mentions, and never route or record.
+    """
     handles: list[str] = []
-    for raw in MENTION_RE.findall(content or ""):
+    for raw in MENTION_RE.findall(_mention_scan_text(content)):
         handle = raw.lower()
         if handle not in handles:
             handles.append(handle)
@@ -350,14 +366,19 @@ def _last_speaker_target(db: Session, channel_id: int, pairs: list[tuple[Agent, 
 def _single_target(
     db: Session, channel: Channel, message: Message, pairs: list[tuple[Agent, ChannelMember]]
 ) -> tuple[Agent | None, str]:
-    """Choose one online member: name > active task > last speaker > idle coordinator > idle RR."""
+    """Choose one online member for an unmentioned message.
+
+    A channel supervisor (default agent first, then supervisor role) always
+    answers unmentioned messages: a member name appearing in the text is
+    discussion, not a summons, and must not steal routing from the
+    supervisor. Only supervisor-less channels fall back to smart picking:
+    name > active task > last speaker > idle coordinator > idle RR.
+    """
     filtered = [
         (agent, member) for agent, member in pairs
         if member.channel_role != "observer"
         and not (message.sender_type == "agent" and agent.id == message.sender_id)
     ]
-    if target := _text_mentioned_target(filtered, message.content):
-        return target, "文本提及成员名"
     if channel.default_agent_id is not None:
         for agent, _member in filtered:
             if agent.id == channel.default_agent_id:
@@ -365,6 +386,8 @@ def _single_target(
     for agent, member in filtered:
         if member.channel_role == "supervisor":
             return agent, "频道主管接话"
+    if target := _text_mentioned_target(filtered, message.content):
+        return target, "文本提及成员名"
     if target := _recent_task_target(db, channel.id, filtered):
         return target, "延续活跃任务负责人"
     if target := _last_speaker_target(db, channel.id, filtered):
