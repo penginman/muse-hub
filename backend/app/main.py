@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from app.core.config import BACKEND_DIR, settings
 from app.core.db import SessionLocal, init_db
 from app.core.exceptions import register_exception_handlers
+from app.core.log_filters import install_log_filters
 from app.core.security_headers import SecurityHeadersMiddleware
 from app.routes import (
     artifacts_spaces, firewall_native, fleet_control_ext, muse_extensions, native_extras,
@@ -146,6 +147,7 @@ def _register_routers(application: FastAPI) -> None:
 def create_app() -> FastAPI:
     """Build the application with middleware, handlers and routers."""
     logging.basicConfig(level=settings.log_level.upper())
+    install_log_filters()
     docs_enabled = settings.environment.lower() != "production"
     application = FastAPI(
         title=settings.app_name,
