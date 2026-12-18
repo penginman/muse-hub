@@ -11,10 +11,17 @@ from tests.test_task_ticket import _setup
 
 
 def _rotate(client, headers, agent_id):
+    # Rotate via service for the plaintext (panel never returns it).
+    from app.services import agent_api_service
+
     response = client.post(
         f"/api/agents/{agent_id}/api-access/rotate", headers=headers)
     assert response.status_code == 200, response.text
-    return response.json()["data"]
+    assert "token" not in response.json()["data"]
+    with SessionLocal() as db:
+        token, _row = agent_api_service.rotate_token(
+            db, db.get(Agent, agent_id))
+    return {"token": token}
 
 
 def _auth(token):
@@ -59,7 +66,7 @@ def test_agent_api_ticket_flow_and_whitelist(client, admin_headers, agent_factor
     # Whitelist off -> 403; revoke -> 401; last_used recorded.
     client.put(f"/api/agents/{worker['id']}/api-access/permissions",
                headers=admin_headers,
-               json={"permissions": {"tickets.read": False}})
+               json={"key": "tickets.read", "enabled": False})
     blocked = client.get("/api/agent-api/tickets", headers=_auth(worker_token),
                          params={"channel_id": channel["id"]})
     assert blocked.status_code == 403

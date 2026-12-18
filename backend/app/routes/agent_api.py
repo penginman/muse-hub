@@ -38,7 +38,9 @@ class TicketReviewIn(BaseModel):
 
 
 class PermissionsIn(BaseModel):
-    permissions: dict
+    permissions: dict | None = None
+    key: str | None = None
+    enabled: bool | None = None
 
 
 def _auth(db: Session, authorization: str | None, permission: str):
@@ -205,7 +207,10 @@ def panel_permissions(
     db: Session = Depends(get_db),
 ) -> dict:
     agent = _agent_or_404(db, agent_id)
-    row = agent_api_service.set_permissions(db, agent, payload.permissions)
+    changes = dict(payload.permissions or {})
+    if payload.key is not None and payload.enabled is not None:
+        changes[payload.key] = payload.enabled
+    row = agent_api_service.set_permissions(db, agent, changes)
     return {"data": agent_api_service.panel_dict(row)}
 
 
@@ -215,10 +220,10 @@ def panel_rotate(
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> dict:
-    """Rotate: plaintext token returned once here and synced to the VM."""
+    """Rotate: plaintext goes only to the VM config, never to the browser."""
     agent = _agent_or_404(db, agent_id)
-    token, row = agent_api_service.rotate_token(db, agent)
-    return {"data": {**agent_api_service.panel_dict(row), "token": token}}
+    _token, row = agent_api_service.rotate_token(db, agent)
+    return {"data": agent_api_service.panel_dict(row)}
 
 
 @router.post("/api/agents/{agent_id}/api-access/revoke", response_model=Data[dict])
