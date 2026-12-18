@@ -119,5 +119,6 @@ export default {
   "layout.0118": "重置为原生头像",
   "layout.0119": "头像已更新",
   "layout.0120": "头像已重置为原生",
-  "layout.0121": "Hub 自定义头像"
+  "layout.0121": "Hub 自定义头像",
+  "layout.0122": "当前使用原生头像"
 } as const

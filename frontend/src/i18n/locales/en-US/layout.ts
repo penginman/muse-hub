@@ -119,5 +119,6 @@ export default {
   "layout.0118": "Reset to native avatar",
   "layout.0119": "Avatar updated",
   "layout.0120": "Avatar reset to native",
-  "layout.0121": "Hub custom avatar"
+  "layout.0121": "Hub custom avatar",
+  "layout.0122": "Currently using the native avatar"
 } as const

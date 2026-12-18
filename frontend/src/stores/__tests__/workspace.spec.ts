@@ -80,4 +80,23 @@ describe('workspace store 部分失败容错', () => {
     expect(store.activeChannelId).toBe(3)
     expect(store.messages.map((m) => m.id)).toEqual([20])
   })
+
+  it('agent.updated 广播同步更新 agents 与频道成员副本的自定义头像', () => {
+    const store = useWorkspaceStore()
+    store.agents = [{ id: 3, custom_avatar_url: null } as never]
+    store.channels = [{
+      id: 1,
+      members: [{ agent_id: 3, custom_avatar_url: null }, { agent_id: 4, custom_avatar_url: null }],
+    } as never]
+
+    store.handleWsEvent({
+      channel_id: 1,
+      kind: 'agent.updated',
+      payload: { agent_id: 3, custom_avatar_url: '/api/agents/3/custom-avatar?v=2' },
+    } as never)
+
+    expect(store.agents[0].custom_avatar_url).toBe('/api/agents/3/custom-avatar?v=2')
+    expect(store.channels[0].members[0].custom_avatar_url).toBe('/api/agents/3/custom-avatar?v=2')
+    expect(store.channels[0].members[1].custom_avatar_url).toBeNull()
+  })
 })

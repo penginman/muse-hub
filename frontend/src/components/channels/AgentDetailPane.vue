@@ -91,7 +91,7 @@ const roleLabels: Record<string, string> = {
     <div class="flex items-center gap-2 rounded-xl border border-[#E8E8EC] bg-white p-3">
       <span class="min-w-0 flex-1">
         <span class="block text-[12px] font-medium text-[#111113]">{{ $t('layout.0121') }}</span>
-        <span class="block truncate text-[11px] text-[#8A8A93]">{{ agent.custom_avatar_url ? $t('layout.0119') : $t('layout.0118') }}</span>
+        <span class="block truncate text-[11px] text-[#8A8A93]">{{ agent.custom_avatar_url ? $t('layout.0119') : $t('layout.0122') }}</span>
       </span>
       <input ref="avatarInput" type="file" accept="image/*" class="hidden" @change="onAvatarFile" />
       <button type="button" :disabled="avatarBusy" class="inline-flex h-9 items-center gap-1 rounded-xl bg-[#18181B] px-2.5 text-[11.5px] font-medium text-white pressable disabled:opacity-50" @click="avatarInput?.click()">
