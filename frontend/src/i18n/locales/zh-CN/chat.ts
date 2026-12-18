@@ -253,5 +253,6 @@ export default {
   "chat.0252": "暂无 @admin 的消息",
   "chat.0253": "{0} 条未读 @admin 消息",
   "chat.0254": "@admin 消息列表",
-  "chat.0255": "只是讨论 @ 功能时，用 \@handle 或 `代码` 包裹，不会触发对方"
+  "chat.0255": "只是讨论 @ 功能时，用 \@handle 或 `代码` 包裹，不会触发对方",
+  "chat.0256": "全部标记已读"
 } as const

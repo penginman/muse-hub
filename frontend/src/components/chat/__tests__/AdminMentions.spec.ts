@@ -6,10 +6,10 @@ import { hasAdminMention, parseMarkdownBlocks } from '@/utils/markdown'
 import { normalizeAdminMentions } from '@/api/mentions'
 import type { MessageOut } from '@/types/muse'
 
-const { listMine, markRead } = vi.hoisted(() => ({ listMine: vi.fn(), markRead: vi.fn() }))
+const { listMine, markRead, markAllRead } = vi.hoisted(() => ({ listMine: vi.fn(), markRead: vi.fn(), markAllRead: vi.fn() }))
 vi.mock('@/api/mentions', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/api/mentions')>()
-  return { ...original, mentionApi: { listMine, markRead } }
+  return { ...original, mentionApi: { listMine, markRead, markAllRead } }
 })
 vi.mock('@/api/channels', () => ({
   channelApi: { toggleReaction: vi.fn(async () => ({ reactions: [] })) },
@@ -69,7 +69,7 @@ describe('@admin 高亮', () => {
 
 describe('AdminMentionsButton @我的入口', () => {
   beforeEach(() => {
-    listMine.mockReset(); markRead.mockReset()
+    listMine.mockReset(); markRead.mockReset(); markAllRead.mockReset()
   })
 
   it('显示未读角标，点开列表，点击跳转并标记已读', async () => {
@@ -114,6 +114,27 @@ describe('AdminMentionsButton @我的入口', () => {
     await wrapper.find('button').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('暂无 @admin 的消息')
+    wrapper.unmount()
+  })
+
+  it('角标封顶 99+，全部标记已读后即时清零', async () => {
+    listMine.mockResolvedValue({
+      items: [{ messageId: 42, senderName: '天枢', summary: '@admin 好了', createdAt: '2026-12-18T07:00:00Z', read: false }],
+      unreadCount: 150,
+    })
+    markAllRead.mockResolvedValue({})
+    const wrapper = mount(AdminMentionsButton, { props: { channelId: 7 } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('99+')
+    await wrapper.find('button').trigger('click')
+    await flushPromises()
+    const readAll = wrapper.find('[data-testid="mentions-read-all"]')
+    expect(readAll.exists()).toBe(true)
+    await readAll.trigger('click')
+    await flushPromises()
+    expect(markAllRead).toHaveBeenCalledWith(7)
+    expect(wrapper.text()).not.toContain('99+')
+    expect(wrapper.find('[data-testid="mentions-read-all"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })

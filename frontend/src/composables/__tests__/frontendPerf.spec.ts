@@ -6,12 +6,12 @@ import { parseMarkdownBlocks } from '@/utils/markdown'
 import { useLiveRuns } from '@/composables/useLiveRuns'
 import type { AgentOut } from '@/types/muse'
 
-const { listMine, markRead, liveStatus } = vi.hoisted(() => ({
-  listMine: vi.fn(), markRead: vi.fn(), liveStatus: vi.fn(),
+const { listMine, markRead, markAllRead, liveStatus } = vi.hoisted(() => ({
+  listMine: vi.fn(), markRead: vi.fn(), markAllRead: vi.fn(), liveStatus: vi.fn(),
 }))
 vi.mock('@/api/mentions', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/api/mentions')>()
-  return { ...original, mentionApi: { listMine, markRead } }
+  return { ...original, mentionApi: { listMine, markRead, markAllRead } }
 })
 vi.mock('@/api/channels', () => ({ channelApi: { liveStatus } }))
 
