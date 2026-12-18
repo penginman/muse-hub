@@ -117,9 +117,13 @@ def _system_prompt(agent: Agent, context: dict) -> str:
         "不要发文字客套；需要实质答复或执行时再正常回复。"
     )
     parts.append(
-        "任务单：主管派活单独一行写「任务单开始」，然后标题：/负责人：@handle/详情：，单独一行「任务单结束」（不要另外 @负责人，不要用【】括号标记）；"
-        "成员完成带「任务完成开始 #单号」结果「任务完成结束」并 @主管；"
-        "主管审查带「任务审查开始 #单号 通过」或「任务审查开始 #单号 打回」意见「任务审查结束」。"
+        "任务单：有 workspace/hub-api.json 接口配置时首选接口通道（POST /api/agent-api/tickets 建单、"
+        "GET /api/agent-api/tickets 查单、POST /api/agent-api/tickets/{id}/complete 回写完成、"
+        "POST /api/agent-api/tickets/{id}/review 审查，令牌勿外泄或复述）；"
+        "接口不可用时才用标记备用：主管派活写「标题：/负责人：@handle/详情：Markdown」三行块"
+        "（一单一人，不要另外 @负责人）；成员完成单独一行写「任务完成 #单号」后跟结果并 @主管；"
+        "主管审查单独一行写「任务审查 #单号 通过」或「任务审查 #单号 打回」后跟意见。"
+        "不要用【】括号标记或起止行标记。"
     )
     rules = [_clip_text(item.get("content"), 120) for item in (context.get("tier1") or [])[:5]]
     if rules:
@@ -135,7 +139,8 @@ def _build_messages(agent: Agent, task: Task, context: dict, discussion: str = "
     if getattr(task, "id", None) is not None:
         current = (
             f"【任务单 #{task.id}】{task.title}\n要求：{task.instruction}\n\n"
-            f"完成后单独一行写「任务完成开始 #{task.id}」，结果说明后单独一行「任务完成结束」，并 @主管。"
+            f"完成后有接口配置时首选 POST /api/agent-api/tickets/{task.id}/complete 回写结果并 @主管 汇报；"
+            f"接口不可用时单独一行写「任务完成 #{task.id}」，下一行起写结果说明，并 @主管。"
         )
     else:
         current = str(getattr(task, "instruction", "") or "")

@@ -1,25 +1,22 @@
 """Lightweight task tickets on top of the existing Task table.
 
-Marker protocol in agent replies (simple, tolerant, never swallows text):
+Preferred channel is the agent API (/api/agent-api/tickets …). The marker
+fallback taught to agents is the bare format (simple, tolerant, never
+swallows text):
 
-    【任务单】
     标题：右栏精简 A
     负责人：@muse-26ty
-    详情：
-    Markdown 详情……
-    【/任务单】
+    详情：Markdown 详情……
 
-    【任务完成 #12】
+    任务完成 #12
     结果 Markdown……
-    【/任务完成】
 
-    【任务审查 #12 通过】
+    任务审查 #12 通过
     审查意见……
-    【/任务审查】
 
-打回把「通过」换成「打回」。Closing markers may be omitted (block runs to
-the next marker or end of message). Unparseable blocks are ignored and the
-message is delivered untouched.
+打回把「通过」换成「打回」。Legacy bracket / start-end markers are still
+parsed for compatibility but no longer taught. Unparseable blocks are
+ignored and the message is delivered untouched.
 
 Status mapping onto Task.status:
     todo=pending, in_progress=running, in_review=waiting_human,
@@ -557,8 +554,9 @@ def process_message_markers(
             for problem in _create_block_problems(message.content):
                 _feedback(
                     db, channel_id,
-                    f"⚠️ 任务单未创建：{problem}。正确格式：【任务单】标题：…"
-                    "负责人：@handle 详情：…【/任务单】",
+                    f"⚠️ 任务单未创建：{problem}。正确格式：标题：… / "
+                    "负责人：@handle / 详情：… 三行块，或首选接口 "
+                    "POST /api/agent-api/tickets 建单。",
                     outcome)
             for block in [*parse_create_blocks(message.content), *bare_blocks]:
                 _create_from_block(db, channel, message, agent, block, outcome)
@@ -567,8 +565,9 @@ def process_message_markers(
             if not review_blocks:
                 _feedback(
                     db, channel_id,
-                    "⚠️ 任务审查标记未生效：格式不对，正确写法 "
-                    "【任务审查 #单号 通过】或【任务审查 #单号 打回】意见【/任务审查】。",
+                    "⚠️ 任务审查标记未生效：格式不对，正确写法：单独一行"
+                    "「任务审查 #单号 通过」或「任务审查 #单号 打回」后跟意见，"
+                    "或首选接口 POST /api/agent-api/tickets/{id}/review 审查。",
                     outcome)
             for ticket_id, approved, note in review_blocks:
                 _review_ticket(db, channel, message, agent, ticket_id,
@@ -577,8 +576,9 @@ def process_message_markers(
                 and not parse_complete_blocks(message.content):
             _feedback(
                 db, channel_id,
-                "⚠️ 任务完成标记未生效：格式不对，正确写法 "
-                "【任务完成 #单号】结果【/任务完成】。",
+                "⚠️ 任务完成标记未生效：格式不对，正确写法：单独一行"
+                "「任务完成 #单号」后跟结果，或首选接口 "
+                "POST /api/agent-api/tickets/{id}/complete 回写。",
                 outcome)
         for ticket_id, result in [
                 *parse_complete_blocks(message.content), *bare_complete]:
