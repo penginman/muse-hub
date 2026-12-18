@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { ArrowLeft, MoreHorizontal, Monitor, PanelRight, Search, UserPlus } from 'lucide-vue-next'
 import ChatHeaderMenu from '@/components/chat/ChatHeaderMenu.vue'
+import AdminMentionsButton from '@/components/chat/AdminMentionsButton.vue'
 import type { ChannelOut } from '@/types/muse'
 
 const props = defineProps<{
@@ -9,6 +10,7 @@ const props = defineProps<{
   hasDirectAgent: boolean
   searchOpen: boolean
   onlineMemberCount?: number
+  mentionRefreshKey?: number
 }>()
 
 const emit = defineEmits<{
@@ -21,6 +23,7 @@ const emit = defineEmits<{
   (e: 'clearChannel'): void
   (e: 'deleteChannel'): void
   (e: 'toggleDrawer'): void
+  (e: 'jumpMessage', msgId: number): void
 }>()
 
 const menuOpen = ref(false)
@@ -82,6 +85,7 @@ const onlineCount = computed(() => Math.max(0, Math.min(props.onlineMemberCount 
     </div>
 
     <div class="relative flex items-center gap-0.5 sm:gap-1 text-[#6E6E77] shrink-0 whitespace-nowrap">
+      <AdminMentionsButton v-if="channel" :channel-id="channel.id" :refresh-key="mentionRefreshKey" @jump-message="emit('jumpMessage', $event)" />
       <button
         v-if="hasDirectAgent"
         type="button"

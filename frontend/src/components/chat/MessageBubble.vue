@@ -13,7 +13,7 @@ import {
 import MessageActionBar from '@/components/chat/MessageActionBar.vue'
 import MessageAttachmentGrid from '@/components/chat/MessageAttachmentGrid.vue'
 import MessageReactions from '@/components/chat/MessageReactions.vue'
-import { parseMarkdownBlocks } from '@/utils/markdown'
+import { parseMarkdownBlocks , hasAdminMention } from '@/utils/markdown'
 import type { AgentOut, MessageOut } from '@/types/muse'
 
 const props = defineProps<{ msg: MessageOut; agents?: AgentOut[] }>()
@@ -165,9 +165,10 @@ defineExpose({ toggleSpeak })
       v-else
       class="rounded-[18px] px-3.5 py-2.5 text-[14px] leading-[1.6] break-words text-pretty space-y-2 max-w-full min-w-0 overflow-hidden [&_a]:break-all [&_code]:break-all"
       :class="
-        isHuman
+        (isHuman
           ? 'bubble-dark rounded-br-[5px] bg-[#18181B] text-white [&_strong]:text-white [&_a]:text-[#93C5FD] [&_code]:bg-white/15 [&_code]:text-white'
-          : 'rounded-bl-[5px] bg-[#F5F5F7] text-[#111113] [&_a]:text-[#2563EB]'
+          : 'rounded-bl-[5px] bg-[#F5F5F7] text-[#111113] [&_a]:text-[#2563EB]')
+        + (!isHuman && hasAdminMention(msg.content) ? ' mention-admin-bubble' : '')
       "
     >
       <template v-for="(blk, idx) in visibleBlocks" :key="idx">

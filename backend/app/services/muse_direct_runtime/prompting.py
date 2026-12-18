@@ -174,6 +174,24 @@ def _shared_workspace_block(context: dict) -> str:
     )
 
 
+
+def _open_tickets_block(context: dict) -> str:
+    """Open ticket summary attached when the supervisor is triggered."""
+    rows = (context or {}).get("open_tickets") or []
+    if not rows:
+        return ""
+    labels = {"todo": "待办", "in_progress": "进行中", "in_review": "待审查",
+              "rejected": "已打回"}
+    lines = []
+    for row in rows[:20]:
+        line = (f"- #{row.get('id')}《{row.get('title')}》"
+                f"{labels.get(row.get('status'), row.get('status'))}"
+                f" 负责人 @{row.get('assignee_handle') or '?'}")
+        if row.get("result"):
+            line += f" 结果：{str(row['result'])[:200]}"
+        lines.append(line)
+    return "【本频道未结任务单】审查时引用单号：\n" + "\n".join(lines)
+
 def interrupted_instruction(db, run) -> str:
     """Original instruction of the run this run superseded, if any."""
     interrupted_id = getattr(run, "interrupted_run_id", None)
@@ -233,7 +251,8 @@ DEFAULT_TEAM_RULES = (
     "5. 敏感凭证零复述：阅后即焚安全凭证仅用于当次验证，严禁在聊天、日志、摘要或 MEMORY.md 中复述明文凭据。\n"
     "6. 定时任务与频道边界：定时提醒与巡检完成后精炼回报结果，不刷屏、不打扰无关频道。\n"
     "7. 频道共享工作区：群聊消息格式为 [#频道名·频道ID] 发送者：内容，未读队友消息增量会随消息附带，无需再跑任何拉取工具。每个频道有共享工作区 workspace/hub-shared/channel-<频道ID>/（README.md、MEMORY.md、STATUS.md、decisions.md），由频道主管单写维护：主管在结论拍板、状态变化时更新对应文件，其他成员只读快照、只在群里建议记录什么，不要直接改这些文件。\n"
-    "8. 表情示意：被提到或派活、只需示意收到时，只回一个贴合语境的表情（不限定种类，可以有趣味有灵性），不要发文字客套；需要实质答复或执行时再正常回复。"
+    "8. 表情示意：被提到或派活、只需示意收到时，只回一个贴合语境的表情（不限定种类，可以有趣味有灵性），不要发文字客套；需要实质答复或执行时再正常回复。\n"
+    "9. 任务单：主管派活时在回复里带【任务单】块（标题：/负责人：@handle/详情：Markdown，【/任务单】收尾，一单一人，不要另外 @负责人，Hub 会建单并触发他）；成员完成任务单时带【任务完成 #单号】结果【/任务完成】并 @主管；主管审查带【任务审查 #单号 通过】或【任务审查 #单号 打回】意见【/任务审查】。"
 )
 
 
@@ -301,7 +320,11 @@ def _checkpoint_text(task) -> str:
 
 def _task_prompt(task) -> str:
     """Render an explicitly assigned task without mixing in chat history."""
-    prompt = f"【指派给你的任务 #{task.id}】{task.title}\n要求：{task.instruction}"
+    prompt = (
+        f"【指派给你的任务单 #{task.id}】{task.title}\n要求：{task.instruction}\n\n"
+        f"完成后在回复里带【任务完成 #{task.id}】结果说明【/任务完成】并 @主管，"
+        "结果会写回任务单等待审查。"
+    )
     checkpoint = _checkpoint_text(task)
     if checkpoint:
         prompt = f"{prompt}\n\n【上次执行检查点（可续跑）】\n{checkpoint}"
@@ -339,6 +362,9 @@ def _synced_prompt(agent, task, trigger, context, roster, discussion, personal, 
     shared = _shared_workspace_block(context or {}) if level != "none" else ""
     if shared:
         blocks.append(shared)
+    tickets = _open_tickets_block(context or {})
+    if tickets:
+        blocks.append(tickets)
     if personal:
         blocks.append(personal)
     return "\n\n".join(blocks)[:20000]
@@ -367,6 +393,9 @@ def _fallback_prompt(agent, task, trigger, context, roster, discussion, personal
                 parts.append(shared)
         if recent:
             parts.append(recent)
+        tickets = _open_tickets_block(context or {})
+        if tickets and task.id is None:
+            parts.append(tickets)
         interrupted = _interrupted_block(context or {}, trigger)
         if interrupted and task.id is None:
             parts.append(interrupted)
@@ -390,6 +419,9 @@ def _fallback_prompt(agent, task, trigger, context, roster, discussion, personal
         parts.append(shared)
     if recent:
         parts.append(recent)
+    tickets = _open_tickets_block(context or {})
+    if tickets and task.id is None:
+        parts.append(tickets)
     parts.append(_task_prompt(task) if task.id is not None else f"【当前待回复消息】{sender}：{body}")
     interrupted = _interrupted_block(context or {}, trigger)
     if interrupted and task.id is None:
@@ -428,6 +460,7 @@ __all__ = [
     "_delta_peer_messages",
     "_unread_peer_count",
     "_shared_workspace_block",
+    "_open_tickets_block",
     "_interrupted_block",
     "interrupted_instruction",
     "_format_recent",

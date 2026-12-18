@@ -8,7 +8,7 @@ from sqlalchemy import select
 from app.core.db import SessionLocal, release_connection
 from app.models import Agent, AgentRun, Channel, ChannelMember, Message
 from app.models.base import utcnow
-from app.services import agent_memory_service, bridge_service, muse_direct_client, notification_service, router_service, shared_workspace_service
+from app.services import agent_memory_service, bridge_service, muse_direct_client, notification_service, router_service, shared_workspace_service, task_ticket_service
 from app.services.muse_direct_runtime.approvals import _mark_auth_expired
 from app.services.muse_direct_runtime.attachments import _save_vm_attachments
 from app.services.muse_direct_runtime.helpers import _agent_channel, _try_auto_refresh
@@ -46,7 +46,7 @@ def _proactive_channel(db, agent: Agent) -> Channel | None:
             return general
     return _agent_channel(db, agent)
 
-def _route_synced_message(db, channel: Channel, message: Message) -> None:
+def _route_synced_message(db, channel: Channel, message: Message, agent=None) -> list[int]:
     """Route a synced agent message like a normal reply.
 
     Late replies delivered after the wait window (and proactive pushes)
@@ -57,6 +57,11 @@ def _route_synced_message(db, channel: Channel, message: Message) -> None:
     """
     if channel.channel_type == "group":
         router_service.route_message(db, channel, message, "chat")
+        if agent is not None:
+            outcome = task_ticket_service.process_message_markers(
+                db, channel, message, agent)
+            return outcome["card_message_ids"]
+    return []
 
 
 def _build_proactive_message(
@@ -168,7 +173,7 @@ def _sync_scheduled_task_runs(db, agent: Agent, channel: Channel, already_pushed
         )
         db.add(msg)
         db.flush()
-        _route_synced_message(db, channel, msg)
+        created.extend(_route_synced_message(db, channel, msg, agent))
         created.append(msg.id)
         notification_service.notify_webhook("proactive_push", f"@{agent.handle} 定时任务触发", msg.content[:500])
     return created
@@ -255,8 +260,9 @@ def _sync_channel_session_followups(
             continue
         db.add(message)
         db.flush()
-        _route_synced_message(db, channel, message)
+        card_ids = _route_synced_message(db, channel, message, agent)
         created.append(message.id)
+        created.extend(card_ids)
     _session_seen_seq[key] = max(cursor, max_seq)
     if max_seq > agent.last_seen_seq:
         agent.last_seen_seq = max_seq
@@ -359,8 +365,9 @@ def _sync_main_proactive(db, agent: Agent, channel: Channel, our_node_id: str) -
             continue
         db.add(message)
         db.flush()
-        _route_synced_message(db, channel, message)
+        card_ids = _route_synced_message(db, channel, message, agent)
         created.append(message.id)
+        created.extend(card_ids)
         notification_service.notify_webhook(
             "proactive_push", f"@{agent.handle} 主动推送", (message.content or "")[:500]
         )

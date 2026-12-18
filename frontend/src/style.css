@@ -334,6 +334,24 @@ body {
   background: #FDE68A;
 }
 
+/* @admin mention: amber, distinct from blue agent mentions. */
+.mention-admin {
+  background: #FEF3C7;
+  color: #92400E;
+  box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.45);
+}
+
+[data-theme='dark'] .mention-admin {
+  background: rgba(146, 64, 14, 0.35);
+  color: #FCD34D;
+  box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.55);
+}
+
+/* Message mentioning @admin: amber left edge so it stands out in a long thread. */
+.mention-admin-bubble {
+  box-shadow: inset 3px 0 0 #F59E0B;
+}
+
 :where(button, a, input, textarea, select, [tabindex]):focus-visible {
   outline: 2px solid rgba(51, 112, 255, 0.45);
   outline-offset: 1px;

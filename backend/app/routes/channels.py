@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import ConflictError, NotFoundError
 from app.models import Agent, AgentRun, ChannelMember, Message, User
 from app.realtime.hub import manager
 from app.routes.deps import bearer_scheme, require_admin
@@ -34,10 +34,11 @@ from app.schemas.channel import (
 from app.schemas.common import Data, DeletedOut, Page
 from app.schemas.message import MessageCreate, MessageCreated, MessageOut, MessagePage, MessageRetryRequest, ReactionRequest
 from app.schemas.secret import SecretDispatchCreate
+from app.schemas.task import TicketAction, TicketCreate
 from app.services import (
     agent_memory_service, agent_service, bridge_service, channel_service, context_service, export_service, live_status_service,
     message_service, muse_direct_client, native_ops_service, router_service, secret_service, task_service,
-    shared_workspace_service,
+    shared_workspace_service, task_ticket_service,
 )
 
 logger = logging.getLogger("muse.channels")
@@ -205,6 +206,99 @@ async def toggle_admin_reaction(
         channel_id, "message.updated", context_service.message_to_dict(message)
     )
     return {"data": {**result, "message": _message_out(message).model_dump(mode="json")}}
+
+
+async def _broadcast_ticket(db: Session, channel_id: int, ticket: dict) -> None:
+    await manager.broadcast(channel_id, "task.updated", ticket)
+    await manager.broadcast(channel_id, "ticket.updated", ticket)
+
+
+@router.get("/{channel_id}/tickets", response_model=Data[dict])
+def list_tickets(
+    channel_id: int, status: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Lightweight ticket cards for one channel, active groups first."""
+    channel_service.get_channel(db, channel_id)
+    return {"data": {"items": task_ticket_service.list_tickets(db, channel_id, status)}}
+
+
+@router.post("/{channel_id}/tickets", response_model=Data[dict], status_code=201)
+async def create_ticket(
+    channel_id: int, payload: TicketCreate, db: Session = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict:
+    """Manual ticket (title + assignee + detail); queues the assignee run."""
+    channel = channel_service.get_channel(db, channel_id)
+    assignee = None
+    if payload.assignee_agent_id is not None:
+        assignee = db.get(Agent, payload.assignee_agent_id)
+    elif payload.assignee_handle:
+        assignee = db.scalar(select(Agent).where(
+            Agent.handle == payload.assignee_handle.lstrip("@")))
+    if assignee is None:
+        raise ConflictError("请选择负责人")
+    task, card, run, _created = task_ticket_service.create_ticket(
+        db, channel, title=payload.title, detail=payload.detail,
+        assignee=assignee, created_by=user.username,
+        sender_type="human", sender_id=user.id, sender_name=user.username,
+    )
+    ticket = task_ticket_service.ticket_to_dict(db, task)
+    await _broadcast_ticket(db, channel_id, ticket)
+    await manager.broadcast(
+        channel_id, "message.created", _message_out(card).model_dump(mode="json"))
+    await manager.broadcast(channel_id, "agent.run", task_service.run_to_dict(run))
+    return {"data": ticket}
+
+
+@router.get("/{channel_id}/tickets/{ticket_id}", response_model=Data[dict])
+def get_ticket(channel_id: int, ticket_id: int, db: Session = Depends(get_db)) -> dict:
+    channel_service.get_channel(db, channel_id)
+    task = task_ticket_service.get_ticket(db, channel_id, ticket_id)
+    return {"data": task_ticket_service.ticket_to_dict(db, task)}
+
+
+@router.post("/{channel_id}/tickets/{ticket_id}/cancel", response_model=Data[dict])
+async def cancel_ticket(
+    channel_id: int, ticket_id: int, payload: TicketAction,
+    db: Session = Depends(get_db), user: User = Depends(require_admin),
+) -> dict:
+    channel_service.get_channel(db, channel_id)
+    task = task_ticket_service.cancel_ticket(
+        db, channel_id, ticket_id, note=payload.note, actor=user.username)
+    ticket = task_ticket_service.ticket_to_dict(db, task)
+    await _broadcast_ticket(db, channel_id, ticket)
+    return {"data": ticket}
+
+
+@router.post("/{channel_id}/tickets/{ticket_id}/close", response_model=Data[dict])
+async def close_ticket(
+    channel_id: int, ticket_id: int, payload: TicketAction,
+    db: Session = Depends(get_db), user: User = Depends(require_admin),
+) -> dict:
+    """Supervisor/admin manual close (approve from review or force-close)."""
+    channel_service.get_channel(db, channel_id)
+    task = task_ticket_service.close_ticket(
+        db, channel_id, ticket_id, note=payload.note, actor=user.username)
+    ticket = task_ticket_service.ticket_to_dict(db, task)
+    await _broadcast_ticket(db, channel_id, ticket)
+    return {"data": ticket}
+
+
+@router.post("/{channel_id}/tickets/{ticket_id}/reject", response_model=Data[dict])
+async def reject_ticket(
+    channel_id: int, ticket_id: int, payload: TicketAction,
+    db: Session = Depends(get_db), user: User = Depends(require_admin),
+) -> dict:
+    """Manual reject from review; the assignee is re-queued with the note."""
+    channel_service.get_channel(db, channel_id)
+    task, runs = task_ticket_service.reject_ticket(
+        db, channel_id, ticket_id, note=payload.note, actor=user.username)
+    ticket = task_ticket_service.ticket_to_dict(db, task)
+    await _broadcast_ticket(db, channel_id, ticket)
+    for run in runs:
+        await manager.broadcast(channel_id, "agent.run", task_service.run_to_dict(run))
+    return {"data": ticket}
 
 
 @router.patch("/{channel_id}", response_model=Data[ChannelOut])

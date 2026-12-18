@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import subprocess
 import threading
 from datetime import datetime, timezone
@@ -38,6 +39,21 @@ _KIND_LABELS = {
 }
 _locks: dict[int, threading.RLock] = {}
 _locks_guard = threading.Lock()
+_git_missing = False
+NO_HISTORY_NOTE = "无版本历史（服务器未安装 git，文件已同步）"
+
+
+def _note_git_missing() -> None:
+    """Remember git is unavailable so sync degrades instead of failing."""
+    global _git_missing
+    if not _git_missing:
+        logger.warning("git not available; shared workspace syncs without history")
+    _git_missing = True
+
+
+def git_history_available() -> bool:
+    """Whether server-side git auto-commit can run in this environment."""
+    return not _git_missing and shutil.which("git") is not None
 
 
 def _lock_for(channel_id: int) -> threading.RLock:
@@ -162,7 +178,24 @@ def _git(directory: Path, *args: str, author: Agent | None = None) -> subprocess
 
 
 def _commit_if_changed(directory: Path, supervisor: Agent | None, message: str) -> bool:
-    """Init the repo when needed and auto-commit workspace file changes."""
+    """Init the repo when needed and auto-commit workspace file changes.
+
+    A missing git binary (e.g. an image without git installed) degrades to
+    file-only sync: files are already written, history is skipped, and the
+    sync state carries a no-history note instead of an error.
+    """
+    if shutil.which("git") is None:
+        _note_git_missing()
+        return False
+    try:
+        return _commit_with_git(directory, supervisor, message)
+    except FileNotFoundError:
+        _note_git_missing()
+        return False
+
+
+def _commit_with_git(directory: Path, supervisor: Agent | None, message: str) -> bool:
+    """Run the git init/add/commit sequence; raises on real git failures."""
     if not (directory / ".git").exists():
         init = _git(directory, "init", "-b", "main")
         if init.returncode != 0:  # very old git without -b
@@ -207,23 +240,31 @@ def read_sync_state(channel_id: int) -> dict:
         raw = {}
     if not isinstance(raw, dict):
         raw = {}
-    return {
+    state = {
         "status": str(raw.get("status") or "never"),
         "last_synced_at": raw.get("last_synced_at") or None,
         "error": raw.get("error") or None,
     }
+    if raw.get("note"):
+        state["note"] = str(raw["note"])
+    return state
 
 
-def record_sync(channel_id: int, *, ok: bool, error: str = "") -> dict:
+def record_sync(
+    channel_id: int, *, ok: bool, error: str = "", touch: bool = True
+) -> dict:
     """Persist one sync outcome; last_synced_at only moves on success."""
     previous = read_sync_state(channel_id)
     state = {
         "status": "ok" if ok else "error",
         "last_synced_at": (
-            datetime.now(timezone.utc).isoformat() if ok else previous["last_synced_at"]
+            datetime.now(timezone.utc).isoformat()
+            if ok and touch else previous["last_synced_at"]
         ),
         "error": None if ok else (str(error).strip()[:500] or "同步失败"),
     }
+    if ok and not git_history_available():
+        state["note"] = NO_HISTORY_NOTE
     try:
         _state_path(channel_id).parent.mkdir(parents=True, exist_ok=True)
         _state_path(channel_id).write_text(
@@ -248,6 +289,14 @@ def _file_rows(directory: Path) -> list[dict]:
     return rows
 
 
+def _clear_stale_git_error(channel_id: int) -> None:
+    """Drop a leftover missing-git failure once files ensure cleanly."""
+    state = read_sync_state(channel_id)
+    error = str(state.get("error") or "")
+    if state["status"] == "error" and "git" in error and "No such file" in error:
+        record_sync(channel_id, ok=True, touch=False)
+
+
 def get_workspace(db: Session, channel_id: int) -> dict:
     """API contract payload; creates/seeds on first access."""
     channel = db.get(Channel, channel_id)
@@ -255,6 +304,7 @@ def get_workspace(db: Session, channel_id: int) -> dict:
         raise NotFoundError("频道不存在")
     try:
         directory = ensure_workspace(db, channel)
+        _clear_stale_git_error(channel_id)
     except Exception as exc:  # noqa: BLE001 - surface as sync error, still list files
         logger.warning("shared workspace ensure failed ch=%s: %s", channel_id, exc)
         record_sync(channel_id, ok=False, error=str(exc))
