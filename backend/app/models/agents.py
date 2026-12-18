@@ -60,6 +60,23 @@ class Agent(IdMixin, CreatedAtMixin, Base):
     quota_topup_balance: Mapped[int | None] = mapped_column(Integer, nullable=True)
     quota_resets_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
     quota_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    custom_avatar_file_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    custom_avatar_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    @property
+    def hub_avatar_url(self) -> str | None:
+        """Cache-busted Hub avatar URL, or None when using the native avatar."""
+        if not self.custom_avatar_file_id:
+            return None
+        version = int(self.custom_avatar_updated_at.timestamp()) if self.custom_avatar_updated_at else 0
+        return f"/api/agents/{self.id}/hub-avatar?v={version}"
+
+    @property
+    def custom_avatar_url(self) -> str | None:
+        """Alias of hub_avatar_url kept for older payloads."""
+        return self.hub_avatar_url
 
     @property
     def capabilities(self) -> list[str]:

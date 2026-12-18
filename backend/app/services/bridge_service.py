@@ -10,7 +10,7 @@ from app.models import Agent, AgentRun, AgentRunStep, Channel, ChannelMember, In
 from app.models.base import utcnow
 from app.realtime.hub import manager
 from app.schemas.bridge import AgentMessageIn, HandshakeIn, HeartbeatIn, TaskCompleteIn, TaskProgressIn
-from app.services import channel_service, context_service, discussion_service, interaction_service, router_service, secret_service, task_service, task_ticket_service
+from app.services import agent_avatar_service, channel_service, context_service, discussion_service, interaction_service, router_service, secret_service, task_service, task_ticket_service
 
 HEARTBEAT_INTERVAL_SECONDS = 30
 POLL_TIMEOUT_SECONDS = 25
@@ -29,6 +29,8 @@ def agent_summary(agent: Agent) -> dict:
         "current_step": agent.current_step,
         "progress": agent.progress,
         "last_heartbeat_at": agent.last_heartbeat_at,
+        "hub_avatar_url": agent.hub_avatar_url,
+        "custom_avatar_url": agent.custom_avatar_url,
     }
 
 
@@ -148,14 +150,27 @@ async def broadcast_agent_status(db: Session, agent: Agent) -> None:
         "current_step": agent.current_step,
         "progress": agent.progress,
         "last_heartbeat_at": agent.last_heartbeat_at,
+        "hub_avatar_url": agent.hub_avatar_url,
+        "custom_avatar_url": agent.custom_avatar_url,
     }
     for channel in agent_channels(db, agent.id):
         await manager.broadcast(channel.id, "agent.status", payload)
 
 
+async def broadcast_agent_updated(db: Session, agent: Agent) -> None:
+    """Push agent.updated (avatar override etc.) to every channel membership."""
+    payload = {**agent_summary(agent), **agent_avatar_service.avatar_dict(agent)}
+    for channel in agent_channels(db, agent.id):
+        await manager.broadcast(channel.id, "agent.updated", payload)
+
+
 async def broadcast_message_result(db: Session, message: Message, result: dict | None = None) -> None:
     """Broadcast a message, its routed runs and any system notice."""
     await manager.broadcast(message.channel_id, "message.created", context_service.message_to_dict(message))
+    if (result or {}).get("agent_avatar_update") or (message.meta or {}).get("avatar_updated"):
+        sender = db.get(Agent, message.sender_id) if message.sender_type == "agent" else None
+        if sender is not None:
+            await broadcast_agent_updated(db, sender)
     runs = list(db.scalars(select(AgentRun).where(AgentRun.trigger_message_id == message.id)).all())
     for run in runs:
         await manager.broadcast(message.channel_id, "agent.run", task_service.run_to_dict(run))
@@ -451,6 +466,9 @@ def post_message(
     db.add(message)
     db.flush()
     result = router_service.route_message(db, channel, message, "chat")
+    avatar = agent_avatar_service.process_message_marker(db, message, agent)
+    if avatar is not None:
+        result["agent_avatar_update"] = avatar
     tickets = task_ticket_service.process_message_markers(db, channel, message, agent)
     if tickets["created"] or tickets["updated"]:
         result["ticket_updates"] = [*tickets["created"], *tickets["updated"]]
