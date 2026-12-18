@@ -60,4 +60,14 @@ describe('frontend perf', () => {
     expect(liveStatus).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
+
+  it('打字中间串不进 markdown 缓存，完整消息才缓存', () => {
+    const partial1 = parseMarkdownBlocks('中间串测试 **未完', { cache: false })
+    const partial2 = parseMarkdownBlocks('中间串测试 **未完', { cache: false })
+    expect(partial2).not.toBe(partial1)
+    const complete1 = parseMarkdownBlocks('中间串测试 **未完')
+    const complete2 = parseMarkdownBlocks('中间串测试 **未完')
+    expect(complete2).toBe(complete1)
+    expect(complete1).not.toBe(partial1)
+  })
 })

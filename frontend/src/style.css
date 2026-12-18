@@ -522,8 +522,11 @@ button, a, select, input, textarea {
   }
 }
 
-/* Long chat histories: skip layout/paint for off-screen message rows. */
+/* Long chat histories: skip layout/paint for off-screen message rows.
+   96px approximates a typical agent row (header + a few lines); the `auto`
+   keyword makes the browser remember each row's real height after first
+   render, so the estimate only matters on the first pass. */
 .msg-row {
   content-visibility: auto;
-  contain-intrinsic-size: auto 72px;
+  contain-intrinsic-size: auto 96px;
 }

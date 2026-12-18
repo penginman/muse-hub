@@ -126,7 +126,11 @@ function startTyping() {
   }, 24)
 }
 
-const visibleBlocks = computed(() => (shownContent.value ? parseMarkdownBlocks(shownContent.value) : []))
+const visibleBlocks = computed(() =>
+  shownContent.value
+    ? parseMarkdownBlocks(shownContent.value, { cache: shownContent.value === displayContent.value })
+    : [],
+)
 
 watch(() => [props.msg.id, props.msg.content], startTyping, { immediate: true })
 watch(
