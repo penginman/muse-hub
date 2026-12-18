@@ -426,8 +426,33 @@ def _group_targets(
     if dispatch_mode == "discuss" or "/discuss" in message.content.lower():
         selected = _round_robin(db, channel.id, auto_agents)
         return selected, "discuss", [agent.handle for agent in auto_agents], "多智能体讨论轮询"
+    supervisor = _channel_supervisor(db, channel)
+    if supervisor is not None:
+        # No-mention, no-reply: with a supervisor present, unmentioned
+        # messages queue for the supervisor alone -- even when they are
+        # offline or auto_reply is off -- never smart-pick someone else.
+        if message.sender_type == "agent" and message.sender_id == supervisor.id:
+            return [], "router", [supervisor.handle], "主管自己的未@消息不触发"
+        return [supervisor], "router", [supervisor.handle], "频道主管接话（未@只给主管排队）"
     target, reason = _single_target(db, channel, message, auto_pairs)
     return ([target] if target else []), "router", [agent.handle for agent in auto_agents], reason
+
+
+def _channel_supervisor(db: Session, channel: Channel) -> Agent | None:
+    """Channel supervisor regardless of online/auto_reply state, if any."""
+    if channel.default_agent_id is not None:
+        member = db.scalar(select(ChannelMember).where(
+            ChannelMember.channel_id == channel.id,
+            ChannelMember.agent_id == channel.default_agent_id,
+            ChannelMember.channel_role != "observer",
+        ))
+        if member is not None:
+            return db.get(Agent, channel.default_agent_id)
+    member = db.scalar(select(ChannelMember).where(
+        ChannelMember.channel_id == channel.id,
+        ChannelMember.channel_role == "supervisor",
+    ).order_by(ChannelMember.id.asc()).limit(1))
+    return db.get(Agent, member.agent_id) if member is not None else None
 
 
 def _dedupe_agents(agents: list[Agent]) -> list[Agent]:

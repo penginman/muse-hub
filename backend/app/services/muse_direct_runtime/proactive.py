@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from datetime import timedelta
 
 from sqlalchemy import select
 
@@ -220,6 +221,15 @@ def _superseded_by_interrupt(db, agent: Agent, channel: Channel | None) -> bool:
     return successor is not None
 
 
+def _recent_run(db, agent: Agent, channel: Channel) -> bool:
+    """Whether this agent finished a run here recently (async follow-up)."""
+    since = utcnow() - timedelta(minutes=30)
+    return db.scalar(select(AgentRun.id).where(
+        AgentRun.agent_id == agent.id, AgentRun.channel_id == channel.id,
+        AgentRun.status == "done", AgentRun.finished_at >= since,
+    ).limit(1)) is not None
+
+
 def _sync_channel_session_followups(
     db, agent: Agent, channel: Channel, session_id: str, our_node_id: str
 ) -> list[int]:
@@ -235,6 +245,15 @@ def _sync_channel_session_followups(
     cursor = _session_seen_seq.get(key, agent.last_seen_seq)
     if cursor == 0 and background_run is None:
         _session_seen_seq[key] = max_seq
+        return []
+    if background_run is None and channel.channel_type == "group" and not _recent_run(db, agent, channel):
+        # No-mention, no-reply: a spontaneous side-chat reply with no
+        # corresponding run never enters a group channel; just advance
+        # the cursor so it cannot replay later. DM channels keep syncing,
+        # and async follow-ups to a just-finished run still land.
+        _session_seen_seq[key] = max(cursor, max_seq)
+        if max_seq > agent.last_seen_seq:
+            agent.last_seen_seq = max_seq
         return []
     if background_run is None and _superseded_by_interrupt(db, agent, channel):
         # Drop the interrupted generation's late events and move the cursor
