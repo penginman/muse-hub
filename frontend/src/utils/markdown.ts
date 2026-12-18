@@ -70,7 +70,13 @@ function renderTextSegment(segment: string): string {
 const parseCache = new Map<string, MarkdownBlock[]>()
 const PARSE_CACHE_LIMIT = 300
 
-export function parseMarkdownBlocks(raw: string): MarkdownBlock[] {
+export function parseMarkdownBlocks(
+  raw: string,
+  options: { cache?: boolean } = {},
+): MarkdownBlock[] {
+  // Typing-effect intermediate slices pass cache:false so partial strings
+  // never occupy (or flush) the cache meant for complete messages.
+  if (options.cache === false) return parseMarkdownBlocksUncached(raw)
   const cached = parseCache.get(raw)
   if (cached) return cached
   const blocks = parseMarkdownBlocksUncached(raw)
