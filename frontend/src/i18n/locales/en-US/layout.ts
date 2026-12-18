@@ -120,5 +120,22 @@ export default {
   "layout.0119": "Avatar updated",
   "layout.0120": "Avatar reset to native",
   "layout.0121": "Hub custom avatar",
-  "layout.0122": "Currently using the native avatar"
+  "layout.0122": "Currently using the native avatar",
+  "layout.0123": "API access",
+  "layout.0124": "Token hash",
+  "layout.0125": "Last used",
+  "layout.0126": "Never used",
+  "layout.0127": "Permission whitelist",
+  "layout.0128": "Revoked",
+  "layout.0129": "Token revoked",
+  "layout.0130": "Token rotated",
+  "layout.0131": "Action failed, please retry",
+  "layout.0132": "Failed to load API access",
+  "layout.0133": "Retry",
+  "layout.0134": "Loading…",
+  "layout.0135": "Rotate token",
+  "layout.0136": "Revoke token",
+  "layout.0137": "Confirm rotate?",
+  "layout.0138": "Confirm revoke?",
+  "layout.0139": "Cancel"
 } as const
