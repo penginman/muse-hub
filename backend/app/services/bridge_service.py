@@ -235,7 +235,7 @@ def inbox(db: Session, agent: Agent, limit: int = 10) -> dict:
         db.scalars(
             select(AgentRun)
             .where(AgentRun.agent_id == agent.id, AgentRun.status == "queued")
-            .order_by(AgentRun.id.asc())
+            .order_by(AgentRun.priority.desc(), AgentRun.id.asc())
             .limit(limit)
         ).all()
     )
@@ -412,6 +412,10 @@ def post_message(
         task = task_service.get_task(db, payload.task_id)
         if task.channel_id != channel.id or task.assignee_agent_id not in (None, agent.id):
             raise ConflictError("任务与频道或智能体不匹配")
+    if run_id is not None:
+        named_run = db.get(AgentRun, run_id)
+        if named_run is not None and named_run.status in ("cancelled", "interrupted"):
+            raise ConflictError("该 run 已被打断或取消，迟到回复不再发布")
     latest_run = _resolve_active_run(db, agent.id, channel.id, run_id)
     trigger = db.get(Message, latest_run.trigger_message_id) if latest_run is not None else None
     hop_count = (trigger.hop_count + 1) if trigger is not None else 1
@@ -427,7 +431,14 @@ def post_message(
     result = router_service.route_message(db, channel, message, "chat")
     context_item = None
     if latest_run is not None:
-        db.execute(update(AgentRun).where(AgentRun.id == latest_run.id).values(status="done", finished_at=utcnow()))
+        db.execute(
+            update(AgentRun)
+            .where(
+                AgentRun.id == latest_run.id,
+                AgentRun.status.in_(("queued", "running", "waiting_approval")),
+            )
+            .values(status="done", finished_at=utcnow())
+        )
         db.add(AgentRunStep(
             run_id=latest_run.id, step_no=_next_step_no(db, latest_run.id), kind="message",
             detail_json=json.dumps({"message_id": message.id, "content": payload.content}, ensure_ascii=False),

@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import object_session
 
 from app.core.config import settings
-from app.models import Agent, Channel, ChannelMember, Message
+from app.models import Agent, AgentRun, Channel, ChannelMember, Message
 from app.services import context_service, shared_workspace_service
 from app.services.muse_direct_runtime.helpers import _agent_channel
 
@@ -174,6 +174,36 @@ def _shared_workspace_block(context: dict) -> str:
     )
 
 
+def interrupted_instruction(db, run) -> str:
+    """Original instruction of the run this run superseded, if any."""
+    interrupted_id = getattr(run, "interrupted_run_id", None)
+    if not interrupted_id:
+        return ""
+    interrupted = db.get(AgentRun, interrupted_id)
+    if interrupted is None:
+        return ""
+    trigger = db.get(Message, interrupted.trigger_message_id)
+    return str(trigger.content or "").strip() if trigger is not None else ""
+
+
+def _interrupted_block(context: dict, trigger: Message | None) -> str:
+    """Merged-instruction block after admin interjected mid-reply.
+
+    The interrupted run's original instruction rides along so the new run
+    answers both in a single reply instead of losing the first request.
+    """
+    original = str((context or {}).get("interrupted_instruction") or "").strip()
+    if not original:
+        return ""
+    new = str(getattr(trigger, "content", "") or "").strip()
+    return (
+        "【插话合并】主人刚刚打断了你上一条正在生成的回复，并补充了新指令。"
+        "请把下面两条合并处理，只回复一条，不要分别回复，也不要提及打断或系统机制。\n"
+        f"被打断的原指令：{original[:4000]}\n"
+        f"新指令：{new[:4000]}"
+    )
+
+
 def _synced_context_blocks(
     context: dict, trigger_id: int | None, agent_id: int, *, bootstrap_level: str = "full"
 ) -> list[str]:
@@ -289,11 +319,16 @@ def _synced_prompt(agent, task, trigger, context, roster, discussion, personal, 
         return "\n\n".join(parts)[:20000]
     if ch_type == "dm":
         prompt = str(trigger.content if trigger is not None else "")[:20000]
-        return f"{prompt}\n\n{personal}"[:20000] if personal else prompt
+        interrupted = _interrupted_block(context or {}, trigger)
+        parts = [part for part in (prompt, interrupted, personal) if part]
+        return "\n\n".join(parts)[:20000]
     base = _synced_group_prompt(agent, trigger, context or {})
     blocks = [base, *_synced_context_blocks(
         context or {}, trigger.id if trigger else None, agent.id, bootstrap_level=level,
     )]
+    interrupted = _interrupted_block(context or {}, trigger)
+    if interrupted:
+        blocks.append(interrupted)
     if level == "full" and pull and not synced and (agent.system_prompt or "").strip():
         blocks.insert(1, f"【你的专属职责】你是 @{agent.handle}（{agent.display_name}）。\n{agent.system_prompt.strip()}")
     if discussion:
@@ -331,6 +366,9 @@ def _fallback_prompt(agent, task, trigger, context, roster, discussion, personal
                 parts.append(shared)
         if recent:
             parts.append(recent)
+        interrupted = _interrupted_block(context or {}, trigger)
+        if interrupted and task.id is None:
+            parts.append(interrupted)
         if task.id is not None:
             parts.append(_task_prompt(task))
         return "\n\n".join(part for part in parts if part)[:20000]
@@ -352,6 +390,9 @@ def _fallback_prompt(agent, task, trigger, context, roster, discussion, personal
     if recent:
         parts.append(recent)
     parts.append(_task_prompt(task) if task.id is not None else f"【当前待回复消息】{sender}：{body}")
+    interrupted = _interrupted_block(context or {}, trigger)
+    if interrupted and task.id is None:
+        parts.append(interrupted)
     return "\n\n".join(parts)[:20000]
 
 
@@ -386,6 +427,8 @@ __all__ = [
     "_delta_peer_messages",
     "_unread_peer_count",
     "_shared_workspace_block",
+    "_interrupted_block",
+    "interrupted_instruction",
     "_format_recent",
     "_recent_messages_block",
     "_personal_memory_block",

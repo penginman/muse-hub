@@ -36,7 +36,7 @@ from app.schemas.message import MessageCreate, MessageCreated, MessageOut, Messa
 from app.schemas.secret import SecretDispatchCreate
 from app.services import (
     agent_service, bridge_service, channel_service, context_service, export_service, live_status_service,
-    message_service, muse_direct_client, native_ops_service, router_service, secret_service,
+    message_service, muse_direct_client, native_ops_service, router_service, secret_service, task_service,
     shared_workspace_service,
 )
 
@@ -140,6 +140,34 @@ def list_messages(
                      "page_size": page_size, "has_more": has_more}}
 
 
+def _remote_snapshot(db: Session, channel_id: int, agent_id: int) -> dict | None:
+    """Snapshot the fields remote cancellation needs, without holding ORM rows."""
+    agent = db.get(Agent, agent_id)
+    if agent is None:
+        return None
+    member = db.scalar(select(ChannelMember).where(
+        ChannelMember.channel_id == channel_id, ChannelMember.agent_id == agent.id
+    ))
+    return {
+        "agent_id": agent.id, "handle": agent.handle, "transport": agent.transport,
+        "has_cookie": bool(agent.muse_cookie_enc),
+        "muse_cookie_enc": agent.muse_cookie_enc, "muse_proxy_url": agent.muse_proxy_url,
+        "muse_session_id": (member.meta_session_id if member is not None else None)
+        or agent.muse_session_id,
+    }
+
+
+async def _cancel_interrupted_remote(db: Session, channel_id: int, interrupted: list[dict]) -> None:
+    """Remote-cancel interrupted supervisor runs and broadcast their state."""
+    for item in interrupted:
+        snapshot = _remote_snapshot(db, channel_id, item["agent_id"])
+        if snapshot is not None:
+            await _cancel_remote_run(snapshot)
+        await manager.broadcast(channel_id, "agent.run", {
+            "id": item["run_id"], "agent_id": item["agent_id"], "status": "interrupted",
+        })
+
+
 @router.post("/{channel_id}/messages", response_model=Data[MessageCreated], status_code=201)
 async def create_message(
     channel_id: int,
@@ -150,6 +178,7 @@ async def create_message(
     """Post a human message and route it through mentions/DM/discuss logic."""
     channel = channel_service.get_channel(db, channel_id)
     message, result = router_service.post_human_message(db, channel, user, payload)
+    await _cancel_interrupted_remote(db, channel.id, result.get("interrupted_runs") or [])
     context_service.maybe_compress_thread(db, channel.id, message.thread_id)
     data = MessageCreated(
         **MessageOut.model_validate(message).model_dump(),
@@ -275,6 +304,31 @@ async def _cancel_remote_run(item: dict) -> None:
         )
     except Exception as error:  # pragma: no cover - remote best effort
         logger.warning("cancel_chat failed for agent %s: %s", item["agent_id"], error)
+
+
+@router.post("/{channel_id}/runs/{run_id}/cancel", response_model=Data[dict])
+async def cancel_queued_run(
+    channel_id: int, run_id: int, db: Session = Depends(get_db)
+) -> dict:
+    """Cancel one queued run in this channel (dynamic-tab queue control)."""
+    run = channel_service.cancel_queued_run(db, channel_id, run_id)
+    data = {**task_service.run_to_dict(run), "queue_position": 0}
+    await manager.broadcast(channel_id, "agent.run", data)
+    return {"data": data}
+
+
+@router.post("/{channel_id}/runs/{run_id}/prioritize", response_model=Data[dict])
+async def prioritize_queued_run(
+    channel_id: int, run_id: int, db: Session = Depends(get_db)
+) -> dict:
+    """Move one queued run to the front of its agent's queue in this channel."""
+    run = channel_service.prioritize_queued_run(db, channel_id, run_id)
+    data = {
+        **task_service.run_to_dict(run),
+        "queue_position": channel_service.queue_position(db, run),
+    }
+    await manager.broadcast(channel_id, "agent.run", data)
+    return {"data": data}
 
 
 @router.post("/{channel_id}/secret-dispatch", response_model=Data[MessageOut], status_code=201)

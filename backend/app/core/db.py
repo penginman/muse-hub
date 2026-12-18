@@ -135,6 +135,52 @@ def _migrate_task_contract_columns(connection) -> None:
     ))
 
 
+def _migrate_agent_run_columns(connection) -> None:
+    """Add queue priority / interrupt linkage to legacy agent_runs tables."""
+    _ensure_column(connection, "agent_runs", "priority", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(
+        connection, "agent_runs", "interrupted_run_id",
+        "INTEGER REFERENCES agent_runs(id) ON DELETE SET NULL",
+    )
+
+
+def _migrate_agent_runs_status_check() -> None:
+    """Rebuild legacy agent_runs when ck_agent_runs_status lacks interrupted."""
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        ddl = conn.execute(text(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='agent_runs'"
+        )).scalar()
+        if not ddl or "'interrupted'" in ddl or "ck_agent_runs_status" not in ddl:
+            return
+        new_ddl = ddl.replace("'cancelled')", "'cancelled', 'interrupted')", 1)
+        new_ddl = re.sub(
+            r'CREATE TABLE\s+"?agent_runs"?', "CREATE TABLE agent_runs_v2_tmp", new_ddl, count=1
+        )
+        cols = [str(r[1]) for r in conn.execute(text("PRAGMA table_info(agent_runs)")).fetchall()]
+        col_csv = ", ".join(cols)
+        idx_sqls = [
+            str(r[0]) for r in conn.execute(text(
+                "SELECT sql FROM sqlite_master WHERE type='index' "
+                "AND tbl_name='agent_runs' AND sql IS NOT NULL"
+            )).fetchall()
+        ]
+        conn.execute(text("PRAGMA foreign_keys=OFF"))
+        try:
+            conn.execute(text("BEGIN"))
+            conn.execute(text(new_ddl))
+            conn.execute(text(f"INSERT INTO agent_runs_v2_tmp ({col_csv}) SELECT {col_csv} FROM agent_runs"))
+            conn.execute(text("DROP TABLE agent_runs"))
+            conn.execute(text("ALTER TABLE agent_runs_v2_tmp RENAME TO agent_runs"))
+            for idx_sql in idx_sqls:
+                conn.execute(text(idx_sql))
+            conn.execute(text("COMMIT"))
+        except Exception:
+            conn.execute(text("ROLLBACK"))
+            raise
+        finally:
+            conn.execute(text("PRAGMA foreign_keys=ON"))
+
+
 def _migrate_messages_msg_type_check() -> None:
     """Rebuild legacy v1 messages table when ck_messages_msg_type lacks secret_receipt."""
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
@@ -270,7 +316,9 @@ def init_db() -> None:
             "key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at DATETIME NOT NULL)"
         ))
         _migrate_v2_columns(connection)
+        _migrate_agent_run_columns(connection)
         _migrate_task_contract_columns(connection)
         _create_v11_tables(connection)
         _backfill_session_bindings(connection)
     _migrate_messages_msg_type_check()
+    _migrate_agent_runs_status_check()

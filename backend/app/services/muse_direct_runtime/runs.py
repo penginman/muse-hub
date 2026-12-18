@@ -16,7 +16,7 @@ from app.schemas.bridge import AgentMessageIn, TaskCompleteIn
 from app.services import agent_memory_service, bridge_service, context_service, discussion_service, error_text, muse_direct_client, notification_service, session_binding_service, shared_workspace_service, task_service
 from app.services.muse_direct_runtime.attachments import _save_vm_attachments, _stage_trigger_attachments, sniff_reply_vm_files
 from app.services.muse_direct_runtime.helpers import _add_step, _ensure_channel_session, _ensure_member, _progress_callback, _reply_rich, _send_direct
-from app.services.muse_direct_runtime.prompting import _bootstrap_hash, _build_prompt, _channel_roster
+from app.services.muse_direct_runtime.prompting import _bootstrap_hash, _build_prompt, _channel_roster, interrupted_instruction
 from app.services.muse_direct_runtime.state import _session_seen_seq, logger
 
 
@@ -51,6 +51,7 @@ def _prepare_run(db, run: AgentRun, agent: Agent) -> tuple[object, str, Message 
     agent.progress = 15
     context = context_service.get_context(db, run.channel_id, trigger.thread_id if trigger else None)
     context["read_cursor"] = read_cursor
+    context["interrupted_instruction"] = interrupted_instruction(db, run)
     channel = db.get(Channel, run.channel_id)
     if channel is not None and channel.channel_type == "group":
         context["shared_workspace"] = shared_workspace_service.prompt_context(db, channel, agent.id)
@@ -204,7 +205,10 @@ def _advance_read_cursor(db, agent_id: int, channel_id: int, message_id: int) ->
 async def _finish_success(db, run: AgentRun, agent: Agent, task, lease_token: str, reply) -> None:
     """Publish the real Meta reply with rich metadata and close the task/run."""
     db.refresh(run)
-    if run.status == "cancelled":
+    if run.status in ("cancelled", "interrupted"):
+        # Superseded by an admin interjection: the late reply must not surface.
+        _mark_reply_seq(db, agent, run.channel_id, int(_reply_rich(reply).get("seq") or 0))
+        db.commit()
         return
     release_connection(db)  # attachment downloads below must not hold a pooled connection
     rich = _reply_rich(reply)

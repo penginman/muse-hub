@@ -7,9 +7,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError
-from app.models import Agent, Message, User
+from app.models import Agent, ChannelMember, Message, User
 from app.schemas.message import MessageCreate
-from app.services import channel_service, media_service, router_service, workspace_service
+from app.services import channel_service, media_service, muse_direct_client, router_service, workspace_service
 from app.services.agent_snapshot import snapshot_agent
 from app.services.error_text import _friendly_error
 from app.services.muse_direct import artifacts_spaces
@@ -152,6 +152,22 @@ def _record_forward(db: Session, message: Message, agent: Agent, path: str) -> N
     db.commit()
 
 
+def _cancel_interrupted_remote(db: Session, channel_id: int, interrupted: list[dict]) -> None:
+    """Best-effort remote cancel for supervisor runs an interjection interrupted."""
+    for item in interrupted:
+        agent = db.get(Agent, item["agent_id"])
+        if agent is None or agent.transport != "muse_direct" or not agent.muse_cookie_enc:
+            continue
+        member = db.scalar(select(ChannelMember).where(
+            ChannelMember.channel_id == channel_id, ChannelMember.agent_id == agent.id
+        ))
+        session_id = (member.meta_session_id if member is not None else None) or agent.muse_session_id
+        try:
+            muse_direct_client.cancel_chat(agent, session_id=session_id or None)
+        except Exception:  # noqa: BLE001 - remote cancel is best effort
+            pass
+
+
 def forward_gallery_item(
     db: Session, user: User, agent_id: int, channel_id: int, path: str, caption: str | None = None
 ) -> dict:
@@ -164,6 +180,7 @@ def forward_gallery_item(
     metadata = media_service.save_bytes(data, filename, max_bytes=media_service.MAX_VM_ATTACHMENT_BYTES)
     payload = MessageCreate(content=_forward_text(caption, metadata.get("filename") or filename), attachment_ids=[metadata["file_id"]])
     message, result = router_service.post_human_message(db, channel, user, payload)
+    _cancel_interrupted_remote(db, channel.id, result.get("interrupted_runs") or [])
     _record_forward(db, message, agent, clean)
     return {
         "message_id": message.id,

@@ -191,6 +191,28 @@ def _collect_sync_rich_items(events: list[dict], cursor: int, our_node_id: str) 
         items.append(dict(rich))
     return items
 
+def _superseded_by_interrupt(db, agent: Agent, channel: Channel | None) -> bool:
+    """True while an interrupted run's merged successor has not finished.
+
+    Any assistant event synced in that window belongs to the interrupted
+    generation (the successor prompt has not produced its reply yet, or
+    its own run owns delivery), so it must be dropped, not surfaced.
+    """
+    conditions = [AgentRun.agent_id == agent.id, AgentRun.status == "interrupted"]
+    if channel is not None:
+        conditions.append(AgentRun.channel_id == channel.id)
+    interrupted = db.scalar(
+        select(AgentRun).where(*conditions).order_by(AgentRun.id.desc()).limit(1)
+    )
+    if interrupted is None:
+        return False
+    successor = db.scalar(select(AgentRun.id).where(
+        AgentRun.interrupted_run_id == interrupted.id,
+        AgentRun.status.in_(("queued", "running", "waiting_approval")),
+    ).limit(1))
+    return successor is not None
+
+
 def _sync_channel_session_followups(
     db, agent: Agent, channel: Channel, session_id: str, our_node_id: str
 ) -> list[int]:
@@ -206,6 +228,13 @@ def _sync_channel_session_followups(
     cursor = _session_seen_seq.get(key, agent.last_seen_seq)
     if cursor == 0 and background_run is None:
         _session_seen_seq[key] = max_seq
+        return []
+    if background_run is None and _superseded_by_interrupt(db, agent, channel):
+        # Drop the interrupted generation's late events and move the cursor
+        # past them so they can never replay after the merged reply lands.
+        _session_seen_seq[key] = max(cursor, max_seq)
+        if max_seq > agent.last_seen_seq:
+            agent.last_seen_seq = max_seq
         return []
     created: list[int] = []
     reacted = False
@@ -318,6 +347,10 @@ def _sync_main_proactive(db, agent: Agent, channel: Channel, our_node_id: str) -
     max_seq = max((int(event.get("seq") or 0) for event in events), default=0)
     if agent.last_seen_seq == 0:
         agent.last_seen_seq = max_seq
+        return []
+    if _superseded_by_interrupt(db, agent, None):
+        if max_seq > agent.last_seen_seq:
+            agent.last_seen_seq = max_seq
         return []
     created: list[int] = []
     for rich in _collect_sync_rich_items(events, agent.last_seen_seq, our_node_id):

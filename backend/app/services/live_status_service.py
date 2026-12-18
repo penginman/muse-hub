@@ -156,13 +156,20 @@ def _current_step(detail: dict, agent: Agent | None, status: str, queue_position
     return "正在处理中" if status == "running" else "等待处理"
 
 
+def _execution_order(run: AgentRun) -> tuple:
+    """Running first, then queued by priority (desc) and age (asc)."""
+    active_rank = 0 if run.status in ("running", "waiting_approval") else 1
+    return (active_rank, -int(getattr(run, "priority", 0) or 0), run.id)
+
+
 def _queue_positions(runs: list[AgentRun]) -> dict[int, int]:
-    """Rank active runs per agent in execution order, starting at one."""
-    counts: dict[int, int] = {}
+    """Rank active runs per agent+channel in execution order, starting at one."""
+    counts: dict[tuple[int, int], int] = {}
     positions: dict[int, int] = {}
-    for run in runs:
-        counts[run.agent_id] = counts.get(run.agent_id, 0) + 1
-        positions[run.id] = counts[run.agent_id]
+    for run in sorted(runs, key=_execution_order):
+        key = (run.agent_id, run.channel_id)
+        counts[key] = counts.get(key, 0) + 1
+        positions[run.id] = counts[key]
     return positions
 
 
@@ -192,6 +199,7 @@ def _run_item(run: AgentRun, agent: Agent | None, steps: list[AgentRunStep], que
         "handle": agent.handle if agent is not None else "",
         "status": run.status,
         "queue_position": queue_position,
+        "priority": int(getattr(run, "priority", 0) or 0),
         "current_step": _current_step(detail, agent, run.status, queue_position),
         "started_at": _iso(started_at),
         "elapsed_seconds": _elapsed(started_at),

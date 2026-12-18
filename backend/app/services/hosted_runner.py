@@ -40,7 +40,7 @@ def _next_queued_run(db, agent_id: int) -> AgentRun | None:
             AgentRun.status == "queued",
             or_(AgentRun.task_id.is_(None), Task.status == "pending"),
         )
-        .order_by(AgentRun.id.asc())
+        .order_by(AgentRun.priority.desc(), AgentRun.id.asc())
         .limit(1)
     )
     run = db.scalar(statement)
@@ -126,6 +126,13 @@ def _build_messages(agent: Agent, task: Task, context: dict, discussion: str = "
         current = f"【任务 #{task.id}】{task.title}\n要求：{task.instruction}"
     else:
         current = str(getattr(task, "instruction", "") or "")
+        original = str(context.get("interrupted_instruction") or "").strip()
+        if original:
+            current = (
+                "【插话合并】主人刚刚打断了你上一条正在生成的回复，并补充了新指令。"
+                "请把下面两条合并处理，只回复一条，不要分别回复，也不要提及打断或系统机制。\n"
+                f"被打断的原指令：{original[:4000]}\n新指令：{current[:4000]}"
+            )
     if discussion:
         current = f"{current}\n\n{discussion}"
     trigger_id = context.get("trigger_message_id")
@@ -211,6 +218,14 @@ def _prepare_run(db, run: AgentRun, agent: Agent) -> tuple[Task, str, dict] | No
     thread_id = trigger.thread_id if trigger is not None else None
     context = context_service.get_context(db, run.channel_id, thread_id)
     context["trigger_message_id"] = run.trigger_message_id
+    if getattr(run, "interrupted_run_id", None):
+        interrupted = db.get(AgentRun, run.interrupted_run_id)
+        old_trigger = (
+            db.get(Message, interrupted.trigger_message_id) if interrupted is not None else None
+        )
+        context["interrupted_instruction"] = (
+            str(old_trigger.content or "").strip() if old_trigger is not None else ""
+        )
     if run.trigger_type == "discuss":
         context["discussion_turn"] = discussion_service.build_turn_block(db, run, trigger)
     _add_step(db, run.id, "context", {"channel_id": run.channel_id, "tier1": len(context["tier1"]),
@@ -233,6 +248,9 @@ async def _broadcast_status(db, agent: Agent, task: Task, run: AgentRun) -> None
 
 async def _finish_success(db, run: AgentRun, agent: Agent, task: Task, lease_token: str, reply: str) -> None:
     """Post the agent reply and close the task, when the run has one."""
+    db.refresh(run)
+    if run.status in ("cancelled", "interrupted"):
+        return  # superseded by an admin interjection; late reply stays hidden
     if task.id is not None:
         task.progress = 80
         task.current_step = "正在发布回复"
@@ -339,8 +357,14 @@ async def _fail_run(db, run_id: int, agent_id: int, detail: str) -> None:
                 )
         except Exception:
             pass
-    db.execute(update(AgentRun).where(AgentRun.id == run.id).values(
-        status="failed", finished_at=utcnow(), error_detail=detail[:2000]))
+    claimed = db.execute(
+        update(AgentRun)
+        .where(AgentRun.id == run.id, AgentRun.status.in_(("queued", "running")))
+        .values(status="failed", finished_at=utcnow(), error_detail=detail[:2000])
+    )
+    if claimed.rowcount == 0:
+        db.rollback()
+        return
     agent.status = "idle"
     agent.current_task_id = None
     agent.current_step = "执行失败"
