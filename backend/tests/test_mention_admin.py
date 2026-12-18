@@ -148,3 +148,46 @@ def test_team_rules_include_admin_mention_habit():
     assert "@admin" in DEFAULT_TEAM_RULES
     assert "汇报结果或需要 admin 拍板" in DEFAULT_TEAM_RULES
     assert "派活给成员时不要 @admin" in DEFAULT_TEAM_RULES
+
+
+def test_read_all_clears_unread_and_old_mentions_expire(
+    client, admin_headers, agent_factory
+):
+    from datetime import timedelta
+
+    from app.models.base import utcnow
+
+    agent = agent_factory(handle=f"ra-{uuid.uuid4().hex[:6]}", display_name="玄磐")
+    channel = _channel_with_members(client, admin_headers, [agent["id"]])
+    _agent_message(channel["id"], agent, "@admin 第一条汇报")
+    _agent_message(channel["id"], agent, "@admin 第二条汇报")
+    old_id = _agent_message(channel["id"], agent, "@admin 很久以前的汇报")
+    with SessionLocal() as db:
+        message = db.get(Message, old_id)
+        message.created_at = utcnow() - timedelta(days=30)
+        db.commit()
+
+    payload = _data(client.get(
+        f"/api/channels/{channel['id']}/mentions/me", headers=admin_headers))
+    # The 30-day-old mention no longer counts and reads as auto-read.
+    assert payload["unread_count"] == 2
+    old_item = next(i for i in payload["items"] if i["message_id"] == old_id)
+    assert old_item["read"] is True
+
+    cleared = _data(client.post(
+        f"/api/channels/{channel['id']}/mentions/me/read-all",
+        headers=admin_headers))
+    assert cleared["marked_read"] == 3
+    assert cleared["unread_count"] == 0
+    payload = _data(client.get(
+        f"/api/channels/{channel['id']}/mentions/me", headers=admin_headers))
+    assert payload["unread_count"] == 0
+    assert all(item["read"] for item in payload["items"])
+
+    # Idempotent: a second read-all marks nothing new.
+    again = _data(client.post(
+        f"/api/channels/{channel['id']}/mentions/me/read-all",
+        headers=admin_headers))
+    assert again == {"marked_read": 0, "unread_count": 0}
+    assert client.post(
+        f"/api/channels/{channel['id']}/mentions/me/read-all").status_code == 401

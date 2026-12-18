@@ -490,6 +490,14 @@ def mark_my_mention_read(
     }
 
 
+@router.post("/{channel_id}/mentions/me/read-all", response_model=Data[dict])
+def mark_all_my_mentions_read(channel_id: int, db: Session = Depends(get_db)) -> dict:
+    """Mark all @admin mentions in this channel as read (idempotent)."""
+    return {
+        "data": admin_mention_service.mark_all_admin_mentions_read(db, channel_id)
+    }
+
+
 @router.get("/{channel_id}/shared-workspace", response_model=Data[dict])
 def get_shared_workspace(channel_id: int, db: Session = Depends(get_db)) -> dict:
     """Return the channel shared-workspace files plus sync state."""
