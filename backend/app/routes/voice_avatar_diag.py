@@ -131,7 +131,7 @@ async def avatar_thumbnail(
     return Response(
         content=data,
         media_type=media_type,
-        headers={"Cache-Control": "private, max-age=600", "X-Content-Type-Options": "nosniff"},
+        headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"},
     )
 
 
@@ -146,7 +146,7 @@ async def avatar_video(
     return Response(
         content=data,
         media_type=media_type,
-        headers={"Cache-Control": "private, max-age=600", "X-Content-Type-Options": "nosniff"},
+        headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"},
     )
 
 

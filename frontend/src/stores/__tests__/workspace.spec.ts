@@ -52,4 +52,32 @@ describe('workspace store 部分失败容错', () => {
 
     expect(store.agents).toEqual([{ id: 3 }])
   })
+
+  it('切换频道时立刻清空旧消息，且旧频道晚返回不覆盖新频道', async () => {
+    let resolveSlow!: (v: { items: Array<{ id: number; sender_name: string; content: string }>; has_more: boolean }) => void
+    const slowPromise = new Promise<{ items: Array<{ id: number; sender_name: string; content: string }>; has_more: boolean }>((r) => {
+      resolveSlow = r
+    })
+    channelApi.listMessages
+      .mockReturnValueOnce(slowPromise)
+      .mockResolvedValueOnce({ items: [{ id: 20, sender_name: 'bot2', content: 'new channel' }], has_more: false })
+    taskApi.list.mockResolvedValue({ items: [] })
+    channelApi.getContext.mockResolvedValue(null)
+    interactionApi.list.mockResolvedValue({ items: [] })
+
+    const store = useWorkspaceStore()
+    store.activeChannelId = 1
+    store.messages = [{ id: 1, sender_name: 'old', content: 'stale' } as never]
+
+    const p1 = store.selectChannel(2)
+    expect(store.messages).toEqual([])
+    const p2 = store.selectChannel(3)
+    await p2
+    expect(store.messages.map((m) => m.id)).toEqual([20])
+
+    resolveSlow({ items: [{ id: 10, sender_name: 'bot1', content: 'late' }], has_more: false })
+    await p1
+    expect(store.activeChannelId).toBe(3)
+    expect(store.messages.map((m) => m.id)).toEqual([20])
+  })
 })

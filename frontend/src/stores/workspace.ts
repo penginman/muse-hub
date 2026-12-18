@@ -44,6 +44,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   let lastToast: { text: string; tone: ToastItem['tone']; at: number; id: number } | null = null
   let unsubWs: (() => void) | null = null
   let unsubReconnect: (() => void) | null = null
+  let channelLoadSeq = 0
+  const messagesByChannel = new Map<number, { items: MessageOut[]; hasMore: boolean }>()
 
   function notifyDesktop(title: string, body: string) {
     if (typeof window === 'undefined' || !('Notification' in window)) return
@@ -115,36 +117,47 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   async function loadActiveChannelData(channelId: number) {
-    const [msgRes, taskRes, ctxRes, interRes] = await Promise.allSettled([
-      channelApi.listMessages(channelId, 1, 100),
-      taskApi.list(channelId, 1, 50),
-      channelApi.getContext(channelId),
-      interactionApi.list(undefined, undefined, 1, 100),
-    ])
-    if (channelId !== activeChannelId.value) return
-    if (msgRes.status === 'fulfilled') {
-      messages.value = msgRes.value.items
-      hasMoreMessages.value = Boolean(msgRes.value.has_more)
-      const last = msgRes.value.items[msgRes.value.items.length - 1]
+    const seq = ++channelLoadSeq
+    const isCurrent = () => seq === channelLoadSeq && channelId === activeChannelId.value
+    const msgPromise = channelApi.listMessages(channelId, 1, 60).then((res) => {
+      messagesByChannel.set(channelId, { items: res.items, hasMore: Boolean(res.has_more) })
+      const last = res.items[res.items.length - 1]
       if (last) lastPreviewByChannel.value[channelId] = `${last.sender_name}: ${last.content}`
-    }
-    tasks.value = taskRes.status === 'fulfilled' ? taskRes.value.items : []
-    contextBundle.value = ctxRes.status === 'fulfilled' ? ctxRes.value : null
-    if (interRes.status === 'fulfilled') interactions.value = interRes.value.items
+      if (!isCurrent()) return
+      messages.value = res.items
+      hasMoreMessages.value = Boolean(res.has_more)
+    }).catch(() => {})
+    const taskPromise = taskApi.list(channelId, 1, 50).then((res) => {
+      if (isCurrent()) tasks.value = res.items
+    }).catch(() => {
+      if (isCurrent()) tasks.value = []
+    })
+    const ctxPromise = channelApi.getContext(channelId).then((res) => {
+      if (isCurrent()) contextBundle.value = res
+    }).catch(() => {
+      if (isCurrent()) contextBundle.value = null
+    })
+    const interPromise = interactionApi.list(undefined, undefined, 1, 100).then((res) => {
+      if (isCurrent()) interactions.value = res.items
+    }).catch(() => {})
     loadMuseNativeTasks(channelId)
+    await Promise.allSettled([msgPromise, taskPromise, ctxPromise, interPromise])
   }
 
   async function loadOlderMessages(): Promise<number> {
     if (!activeChannelId.value || !hasMoreMessages.value || loadingOlderMessages.value) return 0
+    const cid = activeChannelId.value
     const oldestId = messages.value[0]?.id
     if (!oldestId) return 0
     loadingOlderMessages.value = true
     try {
-      const res = await channelApi.listMessages(activeChannelId.value, 1, 50, undefined, oldestId)
+      const res = await channelApi.listMessages(cid, 1, 50, undefined, oldestId)
+      if (cid !== activeChannelId.value) return 0
       const existing = new Set(messages.value.map((m) => m.id))
       const older = res.items.filter((m) => !existing.has(m.id))
       if (older.length) messages.value = [...older, ...messages.value]
       hasMoreMessages.value = Boolean(res.has_more)
+      messagesByChannel.set(cid, { items: messages.value, hasMore: hasMoreMessages.value })
       return older.length
     } finally {
       loadingOlderMessages.value = false
@@ -152,8 +165,17 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   async function selectChannel(channelId: number) {
+    const changed = activeChannelId.value !== channelId
     activeChannelId.value = channelId
     unreadByChannel.value[channelId] = 0
+    if (changed) {
+      const cached = messagesByChannel.get(channelId)
+      messages.value = cached ? [...cached.items] : []
+      hasMoreMessages.value = cached ? cached.hasMore : false
+      tasks.value = []
+      contextBundle.value = null
+      museNativeTasks.value = []
+    }
     useWsStore().subscribe(channelId)
     await loadActiveChannelData(channelId)
   }
@@ -174,8 +196,15 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       const msg = payload as unknown as MessageOut
       lastPreviewByChannel.value[chId] = `${msg.sender_name}: ${msg.content}`
       if (chId === activeChannelId.value) {
-        if (!messages.value.some((m) => m.id === msg.id)) messages.value.push(msg)
+        if (!messages.value.some((m) => m.id === msg.id)) {
+          messages.value.push(msg)
+          messagesByChannel.set(chId, { items: [...messages.value], hasMore: hasMoreMessages.value })
+        }
       } else {
+        const cached = messagesByChannel.get(chId)
+        if (cached && !cached.items.some((m) => m.id === msg.id)) {
+          cached.items = [...cached.items, msg]
+        }
         unreadByChannel.value[chId] = (unreadByChannel.value[chId] || 0) + 1
       }
       if (msg.msg_type === 'approval') {
