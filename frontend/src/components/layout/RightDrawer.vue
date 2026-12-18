@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { X } from 'lucide-vue-next'
+import { ChevronRight, X } from 'lucide-vue-next'
 import ChannelFilesPane from '@/components/channels/ChannelFilesPane.vue'
 import ChannelMemoryPane from '@/components/channels/ChannelMemoryPane.vue'
+import AgentDetailPane from '@/components/channels/AgentDetailPane.vue'
 import ChannelMembersPane from '@/components/channels/ChannelMembersPane.vue'
 import ChannelThreadsPane from '@/components/channels/ChannelThreadsPane.vue'
 import ChannelWorkspacePane from '@/components/channels/ChannelWorkspacePane.vue'
 import ChannelSchedulePane from '@/components/tasks/ChannelSchedulePane.vue'
 import ExecutionStatusPane from '@/components/tasks/ExecutionStatusPane.vue'
 import { scheduledJobApi } from '@/api/scheduled-jobs'
-import NativeActivityGoalsPane from '@/components/tasks/NativeActivityGoalsPane.vue'
 import TaskBoardPanel from '@/components/tasks/TaskBoardPanel.vue'
 import type { RightDrawerTab } from '@/types/navigation'
 import type { AgentOut, ChannelOut, ContextBundleOut, MessageOut, MuseNativeTaskOut, TaskOut } from '@/types/muse'
@@ -62,6 +62,16 @@ const channelMembers = computed(() => {
   const ids = new Set(activeChannel.value?.members.map((member) => member.agent_id) ?? [])
   return props.agents.filter((agent) => ids.has(agent.id))
 })
+const selectedAgentId = ref<number | null>(null)
+const selectedAgent = computed(() => channelMembers.value.find((agent) => agent.id === selectedAgentId.value) || null)
+const selectedChannelRole = computed(() =>
+  activeChannel.value?.members.find((member) => member.agent_id === selectedAgentId.value)?.channel_role,
+)
+function openAgentDetail(agentId: number) {
+  selectedAgentId.value = agentId
+  if (props.activeTab !== 'members') emit('changeTab', 'members')
+}
+watch(() => props.channelId, () => { selectedAgentId.value = null })
 // The schedules badge counts this channel's in-app scheduled jobs only;
 // native schedules no longer appear in the channel rail.
 const scheduleCount = ref(0)
@@ -111,11 +121,26 @@ watch(
       :channel-id="channelId"
       @toast="emit('toast', $event)"
     />
+    <AgentDetailPane
+      v-else-if="activeTab === 'members' && selectedAgent"
+      :agent="selectedAgent"
+      :agents="agents"
+      :channel-id="channelId"
+      :channel-role="selectedChannelRole"
+      :muse-native-tasks="museNativeTasks"
+      :muse-native-loading="museNativeLoading"
+      @back="selectedAgentId = null"
+      @toast="emit('toast', $event)"
+      @refresh-muse-tasks="emit('refreshMuseTasks')"
+      @control-muse-task="emit('controlMuseTask', $event)"
+      @clear-expired-muse-tasks="emit('clearExpiredMuseTasks', $event)"
+    />
     <ChannelMembersPane
       v-else-if="activeTab === 'members'"
       :channel="activeChannel"
       @toast="emit('toast', $event)"
       @changed="emit('refreshContext')"
+      @open-agent="openAgentDetail"
     />
     <TaskBoardPanel
       v-else-if="activeTab === 'tasks'"
@@ -137,25 +162,28 @@ watch(
         @open-vm-screen="emit('openVmScreen', $event)"
         @stop-generating="emit('stopGenerating', $event)"
       />
-      <div class="border-t border-[#ECECEF] pt-3">
-        <NativeActivityGoalsPane
-          :agents="agents"
-          :channel-id="channelId"
-          @toast="emit('toast', $event)"
-        />
+      <div class="rounded-xl border border-[#EAEAEF] bg-white p-3">
+        <p class="font-semibold text-[#111113]">{{ $t('layout.0115') }}</p>
+        <p class="mt-0.5 text-[11px] leading-relaxed text-[#8A8A93]">{{ $t('layout.0116') }}</p>
+        <div class="mt-2 flex flex-wrap gap-1.5">
+          <button
+            v-for="member in channelMembers"
+            :key="member.id"
+            type="button"
+            class="min-h-10 sm:min-h-0 inline-flex items-center gap-0.5 rounded-full border border-[#EAEAEF] bg-white px-2 py-1 text-[11px] font-medium text-[#52525B] hover:bg-[#F4F4F5] hover:text-[#111113]"
+            @click="openAgentDetail(member.id)"
+          >
+            {{ member.display_name }}<ChevronRight class="h-3 w-3 text-[#A1A1AA]" />
+          </button>
+        </div>
       </div>
     </div>
     <ChannelSchedulePane
       v-else-if="activeTab === 'schedules'"
       :channel-id="channelId"
-      :muse-native-tasks="museNativeTasks"
-      :muse-native-loading="museNativeLoading"
       :agents="agents"
       :channels="channels"
       @toast="emit('toast', $event)"
-      @refresh-muse-tasks="emit('refreshMuseTasks')"
-      @control-muse-task="emit('controlMuseTask', $event)"
-      @clear-expired-muse-tasks="emit('clearExpiredMuseTasks', $event)"
       @count-change="scheduleCount = $event"
     />
     <ChannelFilesPane v-else-if="activeTab === 'files'" :messages="messages" :loading="loading" @preview-image="emit('previewImage', $event)" @jump-message="emit('jumpMessage', $event)" />

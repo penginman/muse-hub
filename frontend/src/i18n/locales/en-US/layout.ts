@@ -109,5 +109,10 @@ export default {
   "layout.0108": "{0} may be stalled…",
   "layout.0109": "Tasks",
   "layout.0110": "Members",
-  "layout.0111": "Queue #{0}"
+  "layout.0111": "Queue #{0}",
+  "layout.0112": "Back to members",
+  "layout.0113": "View agent detail",
+  "layout.0114": "No Meta native data for this agent (not directly signed in)",
+  "layout.0115": "Native goals & activity moved to member details",
+  "layout.0116": "Open a member to see their native schedules, goals and activity"
 } as const

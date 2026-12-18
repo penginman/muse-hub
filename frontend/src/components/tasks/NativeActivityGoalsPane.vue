@@ -12,7 +12,7 @@ import type { AgentOut } from '@/types/muse'
 import { useNativeRealtimeRefresh } from '@/composables/useNativeRealtimeRefresh'
 import GoalSuggestionsPane from './GoalSuggestionsPane.vue'
 
-const props = defineProps<{ agents: AgentOut[]; channelId: number | null }>()
+const props = defineProps<{ agents: AgentOut[]; channelId: number | null; fixedAgentId?: number | null }>()
 const emit = defineEmits<{ (e: 'toast', payload: { text: string; tone: 'info' | 'success' | 'error' }): void }>()
 
 const nativeAgents = computed(() =>
@@ -31,13 +31,19 @@ const resetting = ref(false)
 const confirmGoalId = ref<string | null>(null)
 const deletingGoalId = ref<string | null>(null)
 
-watch(nativeAgents, (list) => {
-  if (!list.some((agent) => agent.id === selectedAgentId.value)) {
-    selectedAgentId.value = list[0]?.id ?? null
-  }
-}, { immediate: true })
+watch(
+  [nativeAgents, () => props.fixedAgentId],
+  ([list, fixedAgentId]) => {
+    if (fixedAgentId) {
+      selectedAgentId.value = list.some((agent) => agent.id === fixedAgentId) ? fixedAgentId : null
+    } else if (!list.some((agent) => agent.id === selectedAgentId.value)) {
+      selectedAgentId.value = list[0]?.id ?? null
+    }
+  },
+  { immediate: true },
+)
 
-watch(selectedAgentId, () => { void loadAll() })
+watch(selectedAgentId, () => { void loadAll() }, { immediate: true })
 
 async function loadAll(): Promise<void> {
   if (!selectedAgentId.value) {
@@ -153,8 +159,8 @@ function statusLabel(status: string): string {
 <template>
   <div class="space-y-3">
     <p class="text-[11px] text-[#8A8A93] leading-relaxed">{{ $t('tasks.0239') }}</p>
-    <div class="flex items-center gap-2">
-      <select v-model="selectedAgentId" class="flex-1 min-w-0 min-h-[40px] px-2 py-1.5 rounded-lg border border-[#EAEAEF] bg-white text-[#111113] text-[16px] sm:text-xs outline-none focus:border-[#18181B]">
+    <div class="flex items-center gap-2" :class="fixedAgentId ? 'justify-end' : ''">
+      <select v-if="!fixedAgentId" v-model="selectedAgentId" class="flex-1 min-w-0 min-h-[40px] px-2 py-1.5 rounded-lg border border-[#EAEAEF] bg-white text-[#111113] text-[16px] sm:text-xs outline-none focus:border-[#18181B]">
         <option :value="null" disabled>{{ $t('tasks.0240') }}</option>
         <option v-for="agent in nativeAgents" :key="agent.id" :value="agent.id">
           @{{ agent.handle }} · {{ agent.display_name }}
@@ -165,7 +171,7 @@ function statusLabel(status: string): string {
       </button>
     </div>
 
-    <div v-if="!nativeAgents.length" class="py-8 text-center text-[#8A8A93]">{{ $t('tasks.0241') }}</div>
+    <div v-if="!nativeAgents.length || (fixedAgentId && !selectedAgentId)" class="py-8 text-center text-[#8A8A93]">{{ $t('tasks.0241') }}</div>
 
     <template v-else>
       <section class="rounded-xl border border-[#EAEAEF] bg-white card-shadow overflow-hidden">
