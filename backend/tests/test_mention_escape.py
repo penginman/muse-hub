@@ -111,3 +111,42 @@ def test_discussing_handle_does_not_wake_member(client, admin_headers, agent_fac
 def test_team_rules_document_escape():
     assert "反引号" in DEFAULT_TEAM_RULES
     assert r"\@handle" in DEFAULT_TEAM_RULES
+
+
+def test_unmentioned_message_goes_to_supervisor_not_named_member(
+    client, admin_headers, agent_factory
+):
+    """Admin regression: naming 星火 in prose must not steal routing."""
+    boss = agent_factory(handle=f"sup-{uuid.uuid4().hex[:6]}", display_name="阿枢")
+    worker = agent_factory(handle=f"named-{uuid.uuid4().hex[:6]}", display_name="星火")
+    _CREATED.extend([boss["id"], worker["id"]])
+    slug = f"suproute-{uuid.uuid4().hex[:8]}"
+    channel = client.post(
+        "/api/channels",
+        json={"slug": slug, "name": "主管接话群", "default_agent_id": boss["id"]},
+        headers=admin_headers).json()["data"]
+    for agent, role in ((boss, "supervisor"), (worker, "member")):
+        response = client.post(
+            f"/api/channels/{channel['id']}/members",
+            json={"agent_id": agent["id"], "auto_reply": True,
+                  "channel_role": role},
+            headers=admin_headers)
+        assert response.status_code == 201, response.text
+    with SessionLocal() as db:
+        for agent in (boss, worker):
+            db.get(Agent, agent["id"]).status = "idle"
+        db.commit()
+
+    response = client.post(
+        f"/api/channels/{channel['id']}/messages",
+        json={"content": "我其实不是让你把活给星火，只是问你一下情况，"
+                          "我可以再加人的，但是你要管理好每个人的定位和分工"},
+        headers=admin_headers)
+    assert response.status_code == 201, response.text
+    with SessionLocal() as db:
+        message = db.scalar(select(Message).where(
+            Message.channel_id == channel["id"],
+            Message.sender_type == "human").order_by(Message.id.desc()))
+        runs = list(db.scalars(select(AgentRun).where(
+            AgentRun.trigger_message_id == message.id)).all())
+        assert [run.agent_id for run in runs] == [boss["id"]]

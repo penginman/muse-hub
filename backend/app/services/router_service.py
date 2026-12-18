@@ -366,14 +366,19 @@ def _last_speaker_target(db: Session, channel_id: int, pairs: list[tuple[Agent, 
 def _single_target(
     db: Session, channel: Channel, message: Message, pairs: list[tuple[Agent, ChannelMember]]
 ) -> tuple[Agent | None, str]:
-    """Choose one online member: name > active task > last speaker > idle coordinator > idle RR."""
+    """Choose one online member for an unmentioned message.
+
+    A channel supervisor (default agent first, then supervisor role) always
+    answers unmentioned messages: a member name appearing in the text is
+    discussion, not a summons, and must not steal routing from the
+    supervisor. Only supervisor-less channels fall back to smart picking:
+    name > active task > last speaker > idle coordinator > idle RR.
+    """
     filtered = [
         (agent, member) for agent, member in pairs
         if member.channel_role != "observer"
         and not (message.sender_type == "agent" and agent.id == message.sender_id)
     ]
-    if target := _text_mentioned_target(filtered, message.content):
-        return target, "文本提及成员名"
     if channel.default_agent_id is not None:
         for agent, _member in filtered:
             if agent.id == channel.default_agent_id:
@@ -381,6 +386,8 @@ def _single_target(
     for agent, member in filtered:
         if member.channel_role == "supervisor":
             return agent, "频道主管接话"
+    if target := _text_mentioned_target(filtered, message.content):
+        return target, "文本提及成员名"
     if target := _recent_task_target(db, channel.id, filtered):
         return target, "延续活跃任务负责人"
     if target := _last_speaker_target(db, channel.id, filtered):
