@@ -10,7 +10,7 @@ from app.models import Agent, AgentRun, AgentRunStep, Channel, ChannelMember, In
 from app.models.base import utcnow
 from app.realtime.hub import manager
 from app.schemas.bridge import AgentMessageIn, HandshakeIn, HeartbeatIn, TaskCompleteIn, TaskProgressIn
-from app.services import channel_service, context_service, discussion_service, interaction_service, router_service, secret_service, task_service
+from app.services import channel_service, context_service, discussion_service, interaction_service, router_service, secret_service, task_service, task_ticket_service
 
 HEARTBEAT_INTERVAL_SECONDS = 30
 POLL_TIMEOUT_SECONDS = 25
@@ -159,6 +159,19 @@ async def broadcast_message_result(db: Session, message: Message, result: dict |
     runs = list(db.scalars(select(AgentRun).where(AgentRun.trigger_message_id == message.id)).all())
     for run in runs:
         await manager.broadcast(message.channel_id, "agent.run", task_service.run_to_dict(run))
+    for card_id in (result or {}).get("ticket_card_message_ids") or []:
+        card = db.get(Message, card_id)
+        if card is not None:
+            await manager.broadcast(
+                message.channel_id, "message.created", context_service.message_to_dict(card))
+    for ticket in (result or {}).get("ticket_updates") or []:
+        await manager.broadcast(message.channel_id, "task.updated", ticket)
+        await manager.broadcast(message.channel_id, "ticket.updated", ticket)
+    for run_id in (result or {}).get("ticket_run_ids") or []:
+        ticket_run = db.get(AgentRun, run_id)
+        if ticket_run is not None:
+            await manager.broadcast(
+                message.channel_id, "agent.run", task_service.run_to_dict(ticket_run))
     notice_id = (result or {}).get("system_message_id")
     if notice_id:
         notice = db.get(Message, notice_id)
@@ -339,6 +352,11 @@ def complete_task(db: Session, task_id: int, agent: Agent, payload: TaskComplete
         target_status = "waiting_human"
     needs_review = target_status == "waiting_human"
     result_text = payload.result_summary
+    if result_text:
+        for marker_id, marker_result in task_ticket_service.parse_complete_blocks(result_text):
+            if marker_id == task.id and marker_result:
+                result_text = marker_result
+                break
     if result_text is not None:
         result_text = task_service.apply_result_guardrails(db, task, result_text)
     progress = 100 if target_status == "done" else task.progress
@@ -352,6 +370,10 @@ def complete_task(db: Session, task_id: int, agent: Agent, payload: TaskComplete
     )
     if result.rowcount == 0:
         db.rollback()
+        current = db.get(Task, task.id)
+        if current is not None and current.status in ("waiting_human", "done"):
+            # A 任务完成 marker in the reply already wrote the result back.
+            return task_service.task_to_dict(current)
         raise ConflictError("租约无效或任务状态不可完成")
     run = db.scalar(
         select(AgentRun).where(AgentRun.task_id == task.id, AgentRun.agent_id == agent.id).order_by(AgentRun.id.desc())
@@ -429,6 +451,11 @@ def post_message(
     db.add(message)
     db.flush()
     result = router_service.route_message(db, channel, message, "chat")
+    tickets = task_ticket_service.process_message_markers(db, channel, message, agent)
+    if tickets["created"] or tickets["updated"]:
+        result["ticket_updates"] = [*tickets["created"], *tickets["updated"]]
+        result["ticket_card_message_ids"] = tickets["card_message_ids"]
+        result["ticket_run_ids"] = tickets["run_ids"]
     context_item = None
     if latest_run is not None:
         db.execute(

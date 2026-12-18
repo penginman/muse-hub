@@ -1,0 +1,250 @@
+"""Lightweight task tickets: markers, status flow and ticket APIs."""
+
+import uuid
+
+import pytest
+from sqlalchemy import select, update
+
+from app.core.db import SessionLocal
+from app.models import Agent, AgentRun, Channel, Message, Task
+from app.schemas.bridge import AgentMessageIn
+from app.services import bridge_service, task_ticket_service as tickets
+from app.services.muse_direct_runtime.prompting import DEFAULT_TEAM_RULES, _open_tickets_block
+
+
+_CREATED_AGENT_IDS: list[int] = []
+
+
+@pytest.fixture(autouse=True)
+def _cleanup_created_agents():
+    """Leave no queued runs behind for later runner tests to drain."""
+    yield
+    if _CREATED_AGENT_IDS:
+        with SessionLocal() as db:
+            db.execute(update(AgentRun).where(
+                AgentRun.agent_id.in_(_CREATED_AGENT_IDS),
+                AgentRun.status.in_(("queued", "running")),
+            ).values(status="cancelled", error_detail="test_cleanup"))
+            db.execute(update(Agent).where(
+                Agent.id.in_(_CREATED_AGENT_IDS)).values(status="offline"))
+            db.commit()
+        _CREATED_AGENT_IDS.clear()
+
+
+def _data(response, status=(200, 201)):
+    assert response.status_code in status, response.text
+    return response.json()["data"]
+
+
+def _setup(client, headers, agent_factory):
+    boss = agent_factory(handle=f"boss-{uuid.uuid4().hex[:6]}", role="coordinator")
+    worker = agent_factory(handle=f"work-{uuid.uuid4().hex[:6]}")
+    slug = f"ticket-{uuid.uuid4().hex[:8]}"
+    channel = _data(client.post(
+        "/api/channels", json={"slug": slug, "name": "任务单群"}, headers=headers))
+    for agent, role in ((boss, "supervisor"), (worker, "member")):
+        response = client.post(
+            f"/api/channels/{channel['id']}/members",
+            json={"agent_id": agent["id"], "auto_reply": True, "channel_role": role},
+            headers=headers,
+        )
+        assert response.status_code == 201, response.text
+    _CREATED_AGENT_IDS.extend([boss["id"], worker["id"]])
+    with SessionLocal() as db:
+        for agent in (boss, worker):
+            db.get(Agent, agent["id"]).status = "idle"
+        db.commit()
+    return boss, worker, channel
+
+
+def _post_as(agent_id, channel_id, content):
+    with SessionLocal() as db:
+        agent = db.get(Agent, agent_id)
+        message, result = bridge_service.post_message(
+            db, agent, channel_id, AgentMessageIn(content=content))
+        return message.id, result
+
+
+def _create_via_marker(boss, worker, channel, title="右栏精简 A"):
+    content = (
+        f"@{worker['handle']} 开工\n"
+        "【任务单】\n"
+        f"标题：{title}\n"
+        f"负责人：@{worker['handle']}\n"
+        "详情：\n做 **A** 部分\n- 要点一\n"
+        "【/任务单】"
+    )
+    message_id, result = _post_as(boss["id"], channel["id"], content)
+    assert len(result["ticket_updates"]) == 1
+    return message_id, result["ticket_updates"][0]
+
+
+def test_marker_create_injects_card_and_queues_assignee(
+    client, admin_headers, agent_factory
+):
+    boss, worker, channel = _setup(client, admin_headers, agent_factory)
+    message_id, ticket = _create_via_marker(boss, worker, channel)
+    assert ticket["status"] == "todo"
+    assert ticket["assignee_handle"] == worker["handle"]
+    assert "做 **A** 部分" in ticket["detail"]
+    assert ticket["source_message_id"] == message_id
+    assert ticket["card_message_id"]
+    with SessionLocal() as db:
+        card = db.get(Message, ticket["card_message_id"])
+        assert card.msg_type == "task_card"
+        assert f"@{worker['handle']}" in card.content
+        assert "做 **A** 部分" in card.content
+        runs = list(db.scalars(select(AgentRun).where(
+            AgentRun.channel_id == channel["id"],
+            AgentRun.agent_id == worker["id"],
+        )).all())
+        task_runs = [r for r in runs if r.task_id == ticket["id"]]
+        assert len(task_runs) == 1
+        assert task_runs[0].status == "queued"
+        assert task_runs[0].trigger_message_id == card.id
+        # The plain @mention run from the supervisor message is deduped.
+        mention_runs = [r for r in runs if r.task_id is None]
+        assert mention_runs and all(r.status == "cancelled" for r in mention_runs)
+        task = db.get(Task, ticket["id"])
+        assert task.review_mode == "human"
+    listed = _data(client.get(
+        f"/api/channels/{channel['id']}/tickets", headers=admin_headers))
+    assert [item["id"] for item in listed["items"]] == [ticket["id"]]
+
+
+def test_complete_and_review_flow(client, admin_headers, agent_factory):
+    boss, worker, channel = _setup(client, admin_headers, agent_factory)
+    _message_id, ticket = _create_via_marker(boss, worker, channel)
+    tid = ticket["id"]
+    # Simulate the task run starting (pending -> running = in_progress).
+    with SessionLocal() as db:
+        task = db.get(Task, tid)
+        task.status = "running"
+        db.commit()
+        summary = tickets.open_tickets_summary(
+            db, db.get(Channel, channel["id"]), boss["id"])
+        assert summary and summary[0]["id"] == tid
+        assert summary[0]["status"] == "in_progress"
+        assert tickets.open_tickets_summary(
+            db, db.get(Channel, channel["id"]), worker["id"]) == []
+    assert f"#{tid}" in _open_tickets_block({"open_tickets": summary})
+
+    _post_as(worker["id"], channel["id"],
+             f"@{boss['handle']} 做好了\n【任务完成 #{tid}】\n分支 abc123，测试全过\n【/任务完成】")
+    detail = _data(client.get(
+        f"/api/channels/{channel['id']}/tickets/{tid}", headers=admin_headers))
+    assert detail["status"] == "in_review"
+    assert detail["result"] == "分支 abc123，测试全过"
+
+    # Supervisor rejects: back to assignee, rejected status, run re-queued.
+    _post_as(boss["id"], channel["id"],
+             f"【任务审查 #{tid} 打回】\n还差夜间模式\n【/任务审查】")
+    detail = _data(client.get(
+        f"/api/channels/{channel['id']}/tickets/{tid}", headers=admin_headers))
+    assert detail["status"] == "rejected"
+    assert detail["review_note"] == "还差夜间模式"
+    with SessionLocal() as db:
+        queued = list(db.scalars(select(AgentRun).where(
+            AgentRun.task_id == tid, AgentRun.status == "queued")).all())
+        assert queued
+
+    _post_as(worker["id"], channel["id"],
+             f"【任务完成 #{tid}】夜间模式补好了【/任务完成】")
+    detail = _data(client.get(
+        f"/api/channels/{channel['id']}/tickets/{tid}", headers=admin_headers))
+    assert detail["status"] == "in_review"
+    assert detail["result"] == "夜间模式补好了"
+
+    _post_as(boss["id"], channel["id"],
+             f"【任务审查 #{tid} 通过】\n合并了，辛苦\n【/任务审查】")
+    detail = _data(client.get(
+        f"/api/channels/{channel['id']}/tickets/{tid}", headers=admin_headers))
+    assert detail["status"] == "done"
+    assert detail["review_note"] == "合并了，辛苦"
+
+
+def test_bad_markers_never_swallow_message(client, admin_headers, agent_factory):
+    boss, worker, channel = _setup(client, admin_headers, agent_factory)
+    # Missing title/detail, unknown assignee, non-supervisor creating.
+    bad = "【任务单】\n负责人：@nobody-here\n【/任务单】\n这条消息要保留"
+    message_id, result = _post_as(boss["id"], channel["id"], bad)
+    assert "ticket_updates" not in result
+    _post_as(worker["id"], channel["id"],
+             "【任务单】\n标题：越权单\n负责人：@" + boss["handle"]
+             + "\n详情：不该建\n【/任务单】")
+    listed = _data(client.get(
+        f"/api/channels/{channel['id']}/tickets", headers=admin_headers))
+    assert listed["items"] == []
+    with SessionLocal() as db:
+        message = db.get(Message, message_id)
+        assert message is not None and "这条消息要保留" in message.content
+    # Completion by non-assignee is ignored.
+    _mid, ticket = _create_via_marker(boss, worker, channel, title="正经单")
+    _post_as(boss["id"], channel["id"],
+             f"【任务完成 #{ticket['id']}】我替他完成【/任务完成】")
+    detail = _data(client.get(
+        f"/api/channels/{channel['id']}/tickets/{ticket['id']}",
+        headers=admin_headers))
+    assert detail["status"] == "todo"
+
+
+def test_manual_ticket_apis(client, admin_headers, agent_factory):
+    boss, worker, channel = _setup(client, admin_headers, agent_factory)
+    created = _data(client.post(
+        f"/api/channels/{channel['id']}/tickets",
+        json={"title": "手动单", "detail": "界面上建的",
+              "assignee_agent_id": worker["id"]},
+        headers=admin_headers))
+    assert created["status"] == "todo"
+    assert created["assignee"]["handle"] == worker["handle"]
+    assert created["card_message_id"]
+
+    by_handle = _data(client.post(
+        f"/api/channels/{channel['id']}/tickets",
+        json={"title": "第二单", "detail": "按 handle",
+              "assignee_handle": worker["handle"]},
+        headers=admin_headers))
+    cancelled = _data(client.post(
+        f"/api/channels/{channel['id']}/tickets/{by_handle['id']}/cancel",
+        json={"note": "不做了"}, headers=admin_headers))
+    assert cancelled["status"] == "cancelled"
+
+    # Manual reject only from review; manual close force-closes open ticket.
+    rejected = client.post(
+        f"/api/channels/{channel['id']}/tickets/{created['id']}/reject",
+        json={"note": "x"}, headers=admin_headers)
+    assert rejected.status_code == 409, rejected.text
+    closed = _data(client.post(
+        f"/api/channels/{channel['id']}/tickets/{created['id']}/close",
+        json={"note": "主管手动关单"}, headers=admin_headers))
+    assert closed["status"] == "done"
+    assert closed["review_note"] == "主管手动关单"
+
+    listed = _data(client.get(
+        f"/api/channels/{channel['id']}/tickets", headers=admin_headers))
+    assert {item["status"] for item in listed["items"]} == {"done", "cancelled"}
+    only_done = _data(client.get(
+        f"/api/channels/{channel['id']}/tickets?status=done",
+        headers=admin_headers))
+    assert [item["id"] for item in only_done["items"]] == [created["id"]]
+    missing = client.get(
+        f"/api/channels/{channel['id']}/tickets/99999999", headers=admin_headers)
+    assert missing.status_code == 404
+    no_assignee = client.post(
+        f"/api/channels/{channel['id']}/tickets",
+        json={"title": "无主单", "detail": "x"}, headers=admin_headers)
+    assert no_assignee.status_code == 409
+
+
+def test_marker_parsing_tolerance_and_rules():
+    blocks = tickets.parse_create_blocks(
+        "【任务单】标题:甲\n负责人: muse-a\n详情:做甲\n【任务单】\n"
+        "标题：乙\n负责人：@muse-b\n详情：\n做乙")
+    assert blocks == [
+        {"title": "甲", "handle": "muse-a", "detail": "做甲"},
+        {"title": "乙", "handle": "muse-b", "detail": "做乙"},
+    ]
+    assert tickets.parse_complete_blocks("【任务完成 7】好了") == [(7, "好了")]
+    assert tickets.parse_review_blocks("【任务审查 #7 驳回】不行") == [(7, False, "不行")]
+    assert "【任务单】" in DEFAULT_TEAM_RULES
+    assert "【任务完成 #单号】" in DEFAULT_TEAM_RULES

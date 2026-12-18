@@ -13,7 +13,7 @@ from app.models import Agent, AgentRun, Channel, ChannelMember, Message, Task
 from app.models.base import utcnow
 from app.realtime.hub import manager
 from app.schemas.bridge import AgentMessageIn, TaskCompleteIn
-from app.services import agent_memory_service, bridge_service, context_service, discussion_service, error_text, muse_direct_client, notification_service, session_binding_service, shared_workspace_service, task_service
+from app.services import agent_memory_service, bridge_service, context_service, discussion_service, error_text, muse_direct_client, notification_service, session_binding_service, shared_workspace_service, task_service, task_ticket_service
 from app.services.muse_direct_runtime.attachments import _save_vm_attachments, _stage_trigger_attachments, sniff_reply_vm_files
 from app.services.muse_direct_runtime.helpers import _add_step, _ensure_channel_session, _ensure_member, _progress_callback, _reply_rich, _send_direct
 from app.services.muse_direct_runtime.prompting import _bootstrap_hash, _build_prompt, _channel_roster, interrupted_instruction
@@ -55,6 +55,7 @@ def _prepare_run(db, run: AgentRun, agent: Agent) -> tuple[object, str, Message 
     channel = db.get(Channel, run.channel_id)
     if channel is not None and channel.channel_type == "group":
         context["shared_workspace"] = shared_workspace_service.prompt_context(db, channel, agent.id)
+        context["open_tickets"] = task_ticket_service.open_tickets_summary(db, channel, agent.id)
     roster = _channel_roster(db, run.channel_id)
     _add_step(db, run.id, "context", {
         "channel_id": run.channel_id, "transport": "muse_direct",
