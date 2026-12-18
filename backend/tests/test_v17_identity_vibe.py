@@ -69,9 +69,6 @@ def test_burn_persona_files_persists_resolved_vibe(monkeypatch):
     monkeypatch.setattr(
         workspace_service.muse_direct_client, "write_workspace_file", lambda *args: None
     )
-    monkeypatch.setattr(
-        workspace_service.hubctl_service, "install_hubctl_to_vm", lambda _agent: {"installed": True}
-    )
     monkeypatch.setattr(workspace_service, "_reindex_after_write", lambda _agent: None)
     workspace_service.burn_persona_files(
         db, agent, "Alice", "designer", "做设计",
@@ -87,9 +84,6 @@ def test_burn_persona_files_persists_explicit_vibe(monkeypatch):
     db = _FakeDB()
     monkeypatch.setattr(
         workspace_service.muse_direct_client, "write_workspace_file", lambda *args: None
-    )
-    monkeypatch.setattr(
-        workspace_service.hubctl_service, "install_hubctl_to_vm", lambda _agent: {"installed": True}
     )
     monkeypatch.setattr(workspace_service, "_reindex_after_write", lambda _agent: None)
     workspace_service.burn_persona_files(

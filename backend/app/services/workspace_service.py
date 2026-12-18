@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.exceptions import AppError, ConflictError, NotFoundError
 from app.models import Agent
 from app.models.base import utcnow
-from app.services import hubctl_service, muse_direct_client
+from app.services import muse_direct_client
 from app.services.muse_direct import memory_git
 
 logger = logging.getLogger(__name__)
@@ -177,11 +177,9 @@ def burn_persona_files(
     agent.persona_synced_at = utcnow()
     db.commit()
     _reindex_after_write(agent)
+    # hubctl is no longer installed or referenced (shared workspace phase 1);
+    # the field stays for API compatibility until the code is deleted.
     hubctl_installed = False
-    try:
-        hubctl_installed = bool(hubctl_service.install_hubctl_to_vm(agent).get("installed"))
-    except Exception as exc:  # noqa: BLE001 - persona burn must survive hubctl failure
-        logger.warning("hubctl install failed for agent %s: %s", agent.id, exc)
     return {
         "agent_id": agent.id, "written_files": list(to_write),
         "backups": backups, "persona_synced_at": agent.persona_synced_at,

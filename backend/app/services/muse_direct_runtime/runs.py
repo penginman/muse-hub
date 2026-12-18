@@ -9,11 +9,11 @@ from sqlalchemy import select, update
 
 from app.core.db import SessionLocal, release_connection
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
-from app.models import Agent, AgentRun, ChannelMember, Message, Task
+from app.models import Agent, AgentRun, Channel, ChannelMember, Message, Task
 from app.models.base import utcnow
 from app.realtime.hub import manager
 from app.schemas.bridge import AgentMessageIn, TaskCompleteIn
-from app.services import bridge_service, context_service, discussion_service, error_text, hubctl_service, muse_direct_client, notification_service, session_binding_service, task_service
+from app.services import agent_memory_service, bridge_service, context_service, discussion_service, error_text, muse_direct_client, notification_service, session_binding_service, shared_workspace_service, task_service
 from app.services.muse_direct_runtime.attachments import _save_vm_attachments, _stage_trigger_attachments, sniff_reply_vm_files
 from app.services.muse_direct_runtime.helpers import _add_step, _ensure_channel_session, _ensure_member, _progress_callback, _reply_rich, _send_direct
 from app.services.muse_direct_runtime.prompting import _bootstrap_hash, _build_prompt, _channel_roster
@@ -40,11 +40,20 @@ def _prepare_run(db, run: AgentRun, agent: Agent) -> tuple[object, str, Message 
             task_service.cancel_run_after_claim_loss(db, run.id, agent.id)
             return None
     _ensure_member(db, run.channel_id, agent.id)
+    member = _member_for(db, run.channel_id, agent.id)
+    read_cursor = int(member.last_read_message_id or 0) if member is not None else 0
+    if member is not None and trigger is not None:
+        # Read is marked when the run starts, not after the reply lands.
+        member.last_read_message_id = max(read_cursor, trigger.id)
     agent.status = "working"
     agent.current_task_id = task.id
     agent.current_step = "正在思考回复"
     agent.progress = 15
     context = context_service.get_context(db, run.channel_id, trigger.thread_id if trigger else None)
+    context["read_cursor"] = read_cursor
+    channel = db.get(Channel, run.channel_id)
+    if channel is not None and channel.channel_type == "group":
+        context["shared_workspace"] = shared_workspace_service.prompt_context(db, channel, agent.id)
     roster = _channel_roster(db, run.channel_id)
     _add_step(db, run.id, "context", {
         "channel_id": run.channel_id, "transport": "muse_direct",
@@ -112,17 +121,24 @@ async def _broadcast_status(db, agent: Agent, task, run: AgentRun) -> None:
     })
     await manager.broadcast(run.channel_id, "agent.run", task_service.run_to_dict(run))
 
-def _sync_local_pull_cache(agent_id: int, channel_id: int) -> None:
-    """Best-effort VM cache sync when the hub is only reachable from localhost."""
+def _sync_shared_workspace(agent_id: int, channel_id: int, *, pull: bool = False) -> None:
+    """Sync the channel workspace in before a run / pull supervisor edits after.
+
+    Runs in a worker thread with its own session; the service records the
+    outcome for the UI and never raises, so chat is never blocked.
+    """
     try:
-        if hubctl_service.is_public_hub_url():
-            return
         with SessionLocal() as db:
             agent = db.get(Agent, agent_id)
-            if agent is not None:
-                hubctl_service.sync_local_pull_cache(db, agent, channel_id)
-    except Exception:  # noqa: BLE001 - cache sync must never block a reply
-        logger.warning("hubctl cache sync failed for agent %s", agent_id, exc_info=True)
+            channel = db.get(Channel, channel_id)
+            if agent is None or channel is None or channel.channel_type != "group":
+                return
+            if pull:
+                shared_workspace_service.pull_from_vm(db, agent, channel)
+            else:
+                shared_workspace_service.sync_to_vm(db, agent, channel)
+    except Exception:  # noqa: BLE001 - workspace sync must never block a reply
+        logger.warning("shared workspace sync failed for agent %s", agent_id, exc_info=True)
 
 
 async def _rich_reply_meta(agent: Agent, rich: dict) -> dict:
@@ -193,7 +209,12 @@ async def _finish_success(db, run: AgentRun, agent: Agent, task, lease_token: st
     release_connection(db)  # attachment downloads below must not hold a pooled connection
     rich = _reply_rich(reply)
     text = str(rich.get("text") or "").strip() or "（已收到 Muse 回复）"
-    meta = await _rich_reply_meta(agent, rich)
+    emojis = (
+        agent_memory_service.emoji_only_reactions(text)
+        if not rich.get("files") and not rich.get("choices") and not rich.get("card")
+        else []
+    )
+    meta = {"choices": []} if emojis else await _rich_reply_meta(agent, rich)
     _mark_reply_seq(db, agent, run.channel_id, int(rich.get("seq") or 0))
     if task.id is not None:
         db.execute(update(Task).where(Task.id == task.id).values(
@@ -203,12 +224,22 @@ async def _finish_success(db, run: AgentRun, agent: Agent, task, lease_token: st
     agent.current_step = "正在发布回复"
     _add_step(db, run.id, "progress", {"progress": 80, "current_step": "正在发布回复"})
     db.commit()
-    message, result = bridge_service.post_message(
-        db, agent, run.channel_id, AgentMessageIn(content=text, task_id=task.id),
-        meta=meta, run_id=run.id,
-    )
+    if emojis and run.trigger_message_id is not None:
+        # Emoji-only reply becomes a reaction on the trigger, no text bubble.
+        reacted = agent_memory_service.add_reactions(
+            db, agent, run.channel_id, run.trigger_message_id, emojis
+        )
+        message = reacted["message"]
+        await manager.broadcast(
+            run.channel_id, "message.updated", context_service.message_to_dict(message)
+        )
+    else:
+        message, result = bridge_service.post_message(
+            db, agent, run.channel_id, AgentMessageIn(content=text, task_id=task.id),
+            meta=meta, run_id=run.id,
+        )
+        await bridge_service.broadcast_message_result(db, message, result)
     _advance_read_cursor(db, agent.id, run.channel_id, message.id)
-    await bridge_service.broadcast_message_result(db, message, result)
     if task.id is not None:
         bridge_service.complete_task(
             db, task.id, agent,
@@ -351,7 +382,7 @@ async def process_run(run_id: int, agent_id: int) -> None:
             task, lease_token, trigger, context, roster = prepared
             await _broadcast_status(db, agent, task, run)
             release_connection(db)
-            await asyncio.to_thread(_sync_local_pull_cache, agent.id, run.channel_id)
+            await asyncio.to_thread(_sync_shared_workspace, agent.id, run.channel_id)
             prompt, session_id, session_key, context_hash, scope = await _prepare_prompt(
                 db, run, agent, task, trigger, context, roster
             )
@@ -373,6 +404,8 @@ async def process_run(run_id: int, agent_id: int) -> None:
                         await lease_heartbeat
             _mark_bootstrap_sent(db, run, agent, session_key, context_hash, scope)
             await _finish_success(db, run, agent, task, lease_token, reply)
+            release_connection(db)
+            await asyncio.to_thread(_sync_shared_workspace, agent.id, run.channel_id, pull=True)
         except muse_direct_client.MuseTimeoutError:
             db.rollback()
             await _background_timeout(db, run_id, agent_id)

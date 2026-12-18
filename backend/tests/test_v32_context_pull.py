@@ -159,15 +159,16 @@ def test_context_pull_prompt_skips_recent_window(monkeypatch):
     }
     monkeypatch.setattr(settings, "context_pull_enabled", True)
     prompt = prompting._build_prompt(agent, SimpleNamespace(id=None), trigger, context)
-    assert prompt == "[研发群·7] 主人：在吗"
-    assert "hubctl.py" not in prompt
-    assert "hubctl.py brief" in prompting.DEFAULT_TEAM_RULES
+    assert prompt.startswith("[研发群·7] 主人：在吗")
+    assert "hubctl" not in prompt
+    assert "hubctl" not in prompting.DEFAULT_TEAM_RULES
+    assert "workspace/hub-shared/channel-<频道ID>/" in prompting.DEFAULT_TEAM_RULES
     assert "【最近群聊上下文】" not in prompt
-    assert "【期间队友新消息】" not in prompt
-    assert "很长的旧群聊" not in prompt
+    # Unread increment is attached (capped), no pull tool / message tail.
+    assert "【期间队友新消息】" in prompt
+    assert prompt.count("很长的旧群聊") <= 30
     assert "阶段摘要正文" not in prompt
     assert "频道长期规则" not in prompt
-    assert len(prompt) < 40
 
 
 def test_context_pull_prompt_idle_signal_when_no_unread(monkeypatch):
@@ -215,7 +216,7 @@ def test_context_pull_prompt_applies_to_unsynced_muse_direct(monkeypatch):
     assert "hubctl.py" not in prompt
     assert "【团队协作与系统守则】" not in prompt
     assert "【最近群聊上下文】" not in prompt
-    assert "很长的旧群聊" not in prompt
+    assert "【期间队友新消息】" in prompt
     assert len(prompt) < 2000
 
 
