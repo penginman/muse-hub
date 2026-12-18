@@ -82,7 +82,16 @@ watch(() => props.channel?.id, () => {
   slashOpen.value = false
   nextTick(resizeInput)
 }, { immediate: true })
-onMounted(resizeInput)
+function flushDrafts() {
+  if (draftSaveTimer !== null) window.clearTimeout(draftSaveTimer)
+  draftSaveTimer = null
+  saveComposerDrafts(draftsByChannel.value)
+}
+onMounted(() => {
+  resizeInput()
+  // A refresh inside the 300ms debounce window must not lose the last input.
+  window.addEventListener('beforeunload', flushDrafts)
+})
 function insertText(text: string) {
   draft.value += text
   inputRef.value?.focus()
@@ -250,8 +259,8 @@ function submitMessage() {
 }
 onBeforeUnmount(() => {
   expiryTimers.forEach((t) => window.clearTimeout(t)); expiryTimers.clear()
-  if (draftSaveTimer !== null) window.clearTimeout(draftSaveTimer)
-  saveComposerDrafts(draftsByChannel.value)
+  window.removeEventListener('beforeunload', flushDrafts)
+  flushDrafts()
 })
 defineExpose({ insertText, setQuote, uploadFiles })
 </script>
