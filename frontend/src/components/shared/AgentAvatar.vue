@@ -1,7 +1,15 @@
 <template>
   <span class="inline-flex shrink-0 items-center justify-center overflow-hidden" :class="toneClass">
+    <img
+      v-if="hubPreviewUrl"
+      :src="hubPreviewUrl"
+      data-testid="agent-custom-avatar-image"
+      class="h-full w-full object-cover"
+      alt=""
+      aria-hidden="true"
+    />
     <video
-      v-if="videoUrl"
+      v-else-if="videoUrl"
       :src="videoUrl"
       :poster="previewUrl || undefined"
       :style="previewStyle"
@@ -28,7 +36,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { avatarThumbnail, avatarVideo, type AvatarState } from '@/api/voiceAvatarDiag'
-import { loadAgentAvatar } from '@/composables/useAgentAvatars'
+import { loadAgentAvatar, loadHubAvatarUrl } from '@/composables/useAgentAvatars'
 import { avatarMotionEnabled } from '@/composables/useAvatarMotion'
 import type { AgentStatus } from '@/types/agents'
 import { avatarSceneAssetId, resolveAvatarScene } from '@/utils/avatarScene'
@@ -40,15 +48,19 @@ const props = withDefaults(defineProps<{
   agentStatus?: AgentStatus | null
   agentStep?: string | null
   agentProgress?: number | null
+  customAvatarUrl?: string | null
 }>(), {
   name: '',
   toneClass: '',
   agentStatus: null,
   agentStep: null,
   agentProgress: null,
+  customAvatarUrl: null,
 })
 
 const avatar = ref<AvatarState | null>(null)
+const hubPreviewUrl = ref('')
+let hubSeq = 0
 const previewUrl = ref('')
 const videoUrl = ref('')
 let requestSeq = 0
@@ -131,7 +143,18 @@ async function load(): Promise<void> {
   await refreshMedia()
 }
 
+async function loadHubAvatar(): Promise<void> {
+  const seq = ++hubSeq
+  hubPreviewUrl.value = ''
+  if (!props.customAvatarUrl) return
+  try {
+    const url = await loadHubAvatarUrl(props.agentId, props.customAvatarUrl)
+    if (seq === hubSeq) hubPreviewUrl.value = url
+  } catch { /* fall back to native avatar */ }
+}
+
 watch(() => props.agentId, load, { immediate: true })
+watch(() => [props.agentId, props.customAvatarUrl] as const, loadHubAvatar, { immediate: true })
 watch(avatarMotionEnabled, refreshMedia)
 watch(scene, () => { if (avatar.value) void refreshMedia() })
 onBeforeUnmount(() => {

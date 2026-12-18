@@ -249,6 +249,23 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       }
       return
     }
+    if (kind === 'agent.updated' || kind === 'agent.avatar.updated') {
+      const id = Number(payload.agent_id || payload.id)
+      if ('custom_avatar_url' in payload || 'hub_avatar_url' in payload) {
+        const url = ((payload.custom_avatar_url ?? payload.hub_avatar_url) as string | null) ?? null
+        const target = agents.value.find((a) => a.id === id)
+        if (target) target.custom_avatar_url = url
+        // ChannelMembersPane reads the members copy, not the agents list.
+        for (const channel of channels.value) {
+          for (const member of channel.members ?? []) {
+            if (member.agent_id === id) member.custom_avatar_url = url
+          }
+        }
+      } else {
+        agentApi.list(1, 100).then((r) => (agents.value = r.items)).catch(() => {})
+      }
+      return
+    }
     if (kind === 'task.updated' && chId === activeChannelId.value) {
       taskApi.list(chId, 1, 50).then((r) => (tasks.value = r.items)).catch(() => {})
       return
@@ -323,7 +340,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     channels, agents, activeChannelId, activeChannel, messages, hasMoreMessages, loadingOlderMessages, initialLoading,
     tasks, museNativeTasks, museNativeLoading, interactions, contextBundle, unreadByChannel, lastPreviewByChannel,
     toasts, latestHandshakedAgentId, pendingInteractions, totalUnread, onlineAgentCount, pushToast, refreshAll,
-    loadActiveChannelData, loadOlderMessages, loadMuseNativeTasks, selectChannel, openDmWithAgent, bindRealtime,
+    loadActiveChannelData, loadOlderMessages, loadMuseNativeTasks, selectChannel, openDmWithAgent, bindRealtime, handleWsEvent,
     teardownRealtime,
   }
 })

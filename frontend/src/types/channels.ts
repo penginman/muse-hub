@@ -5,6 +5,7 @@ export interface ChannelMemberOut {
   display_name: string
   auto_reply: boolean
   channel_role?: string
+  custom_avatar_url?: string | null
   joined_at: string
 }
 export interface ChannelOut {
