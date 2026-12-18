@@ -12,7 +12,7 @@ from tests.test_task_ticket import _setup
 
 def _rotate(client, headers, agent_id):
     response = client.post(
-        f"/api/agents/{agent_id}/api-token/rotate", headers=headers)
+        f"/api/agents/{agent_id}/api-access/rotate", headers=headers)
     assert response.status_code == 200, response.text
     return response.json()["data"]
 
@@ -28,7 +28,7 @@ def test_agent_api_ticket_flow_and_whitelist(client, admin_headers, agent_factor
     assert boss_token.startswith("hubagt_")
     # Panel shows masked hash only.
     panel = client.get(
-        f"/api/agents/{boss['id']}/api-token", headers=admin_headers
+        f"/api/agents/{boss['id']}/api-access", headers=admin_headers
     ).json()["data"]
     assert panel["exists"] and "…" in panel["token_hash_masked"]
     assert boss_token not in str(panel)
@@ -57,16 +57,16 @@ def test_agent_api_ticket_flow_and_whitelist(client, admin_headers, agent_factor
                            json={"approved": True, "note": "好"})
     assert reviewed.json()["data"]["status"] == "done"
     # Whitelist off -> 403; revoke -> 401; last_used recorded.
-    client.put(f"/api/agents/{worker['id']}/api-token/permissions",
+    client.put(f"/api/agents/{worker['id']}/api-access/permissions",
                headers=admin_headers,
                json={"permissions": {"tickets.read": False}})
     blocked = client.get("/api/agent-api/tickets", headers=_auth(worker_token),
                          params={"channel_id": channel["id"]})
     assert blocked.status_code == 403
-    panel = client.get(f"/api/agents/{worker['id']}/api-token",
+    panel = client.get(f"/api/agents/{worker['id']}/api-access",
                        headers=admin_headers).json()["data"]
     assert panel["last_used_at"] is not None
-    client.post(f"/api/agents/{worker['id']}/api-token/revoke",
+    client.post(f"/api/agents/{worker['id']}/api-access/revoke",
                 headers=admin_headers)
     revoked = client.get("/api/agent-api/tickets", headers=_auth(worker_token),
                          params={"channel_id": channel["id"]})
@@ -75,7 +75,7 @@ def test_agent_api_ticket_flow_and_whitelist(client, admin_headers, agent_factor
     assert client.get("/api/agent-api/tickets",
                       params={"channel_id": channel["id"]}).status_code == 401
     assert client.get(
-        f"/api/agents/{boss['id']}/api-token").status_code == 401
+        f"/api/agents/{boss['id']}/api-access").status_code == 401
 
 
 def test_agent_api_avatar_upload_own_only(client, admin_headers, agent_factory):

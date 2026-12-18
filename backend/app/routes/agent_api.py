@@ -186,7 +186,7 @@ def _agent_or_404(db: Session, agent_id: int) -> Agent:
     return agent
 
 
-@router.get("/api/agents/{agent_id}/api-token", response_model=Data[dict])
+@router.get("/api/agents/{agent_id}/api-access", response_model=Data[dict])
 def panel_token(
     agent_id: int,
     _admin: User = Depends(require_admin),
@@ -197,7 +197,7 @@ def panel_token(
         agent_api_service.get_token_row(db, agent_id))}
 
 
-@router.put("/api/agents/{agent_id}/api-token/permissions", response_model=Data[dict])
+@router.put("/api/agents/{agent_id}/api-access/permissions", response_model=Data[dict])
 def panel_permissions(
     agent_id: int,
     payload: PermissionsIn,
@@ -209,7 +209,7 @@ def panel_permissions(
     return {"data": agent_api_service.panel_dict(row)}
 
 
-@router.post("/api/agents/{agent_id}/api-token/rotate", response_model=Data[dict])
+@router.post("/api/agents/{agent_id}/api-access/rotate", response_model=Data[dict])
 def panel_rotate(
     agent_id: int,
     _admin: User = Depends(require_admin),
@@ -221,7 +221,7 @@ def panel_rotate(
     return {"data": {**agent_api_service.panel_dict(row), "token": token}}
 
 
-@router.post("/api/agents/{agent_id}/api-token/revoke", response_model=Data[dict])
+@router.post("/api/agents/{agent_id}/api-access/revoke", response_model=Data[dict])
 def panel_revoke(
     agent_id: int,
     _admin: User = Depends(require_admin),
