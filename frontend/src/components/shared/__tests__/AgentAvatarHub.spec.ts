@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AgentAvatar from '@/components/shared/AgentAvatar.vue'
 import AgentDetailPane from '@/components/channels/AgentDetailPane.vue'
+import AgentCard from '@/components/agents/AgentCard.vue'
 import { extractHubAvatarUrl } from '@/api/agentAvatar'
 import type { AgentOut } from '@/types/muse'
 
@@ -33,7 +34,7 @@ describe('Hub 自定义头像', () => {
   it('自定义头像优先于原生显示', async () => {
     loadHubAvatarUrl.mockResolvedValue('blob:custom-avatar')
     const wrapper = mount(AgentAvatar, {
-      props: { agentId: 3, name: '星火', hubAvatarUrl: '/api/agents/3/custom-avatar?v=1' },
+      props: { agentId: 3, name: '星火', customAvatarUrl: '/api/agents/3/custom-avatar?v=1' },
     })
     await flushPromises()
     const img = wrapper.find('[data-testid="agent-custom-avatar-image"]')
@@ -44,23 +45,23 @@ describe('Hub 自定义头像', () => {
   })
 
   it('无自定义头像时回退原生/首字母', async () => {
-    const wrapper = mount(AgentAvatar, { props: { agentId: 3, name: '星火', hubAvatarUrl: null } })
+    const wrapper = mount(AgentAvatar, { props: { agentId: 3, name: '星火', customAvatarUrl: null } })
     await flushPromises()
     expect(wrapper.find('[data-testid="agent-custom-avatar-image"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('星火')
     wrapper.unmount()
   })
 
-  it('广播更新 hubAvatarUrl 后即时刷新', async () => {
+  it('广播更新 customAvatarUrl 后即时刷新', async () => {
     loadHubAvatarUrl
       .mockResolvedValueOnce('blob:old')
       .mockResolvedValueOnce('blob:new')
     const wrapper = mount(AgentAvatar, {
-      props: { agentId: 3, name: '星火', hubAvatarUrl: '/api/agents/3/custom-avatar?v=1' },
+      props: { agentId: 3, name: '星火', customAvatarUrl: '/api/agents/3/custom-avatar?v=1' },
     })
     await flushPromises()
     expect(wrapper.find('img').attributes('src')).toBe('blob:old')
-    await wrapper.setProps({ hubAvatarUrl: '/api/agents/3/custom-avatar?v=2' })
+    await wrapper.setProps({ customAvatarUrl: '/api/agents/3/custom-avatar?v=2' })
     await flushPromises()
     expect(wrapper.find('img').attributes('src')).toBe('blob:new')
     wrapper.unmount()
@@ -91,5 +92,13 @@ describe('Hub 自定义头像', () => {
     expect(extractHubAvatarUrl({ agent: { custom_avatar_url: '/y.png' } })).toBe('/y.png')
     expect(extractHubAvatarUrl({})).toBeNull()
     expect(extractHubAvatarUrl(null)).toBeNull()
+  })
+
+  it('经调用方 AgentCard 挂载时自定义头像真正传到 AgentAvatar', async () => {
+    loadHubAvatarUrl.mockResolvedValue('blob:custom-avatar')
+    const wrapper = mount(AgentCard, { props: { agent } })
+    await flushPromises()
+    expect(loadHubAvatarUrl).toHaveBeenCalledWith(3, '/api/agents/3/custom-avatar?v=1')
+    expect(wrapper.find('[data-testid="agent-custom-avatar-image"]').attributes('src')).toBe('blob:custom-avatar')
   })
 })

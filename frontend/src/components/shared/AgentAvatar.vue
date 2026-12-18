@@ -48,14 +48,14 @@ const props = withDefaults(defineProps<{
   agentStatus?: AgentStatus | null
   agentStep?: string | null
   agentProgress?: number | null
-  hubAvatarUrl?: string | null
+  customAvatarUrl?: string | null
 }>(), {
   name: '',
   toneClass: '',
   agentStatus: null,
   agentStep: null,
   agentProgress: null,
-  hubAvatarUrl: null,
+  customAvatarUrl: null,
 })
 
 const avatar = ref<AvatarState | null>(null)
@@ -146,15 +146,15 @@ async function load(): Promise<void> {
 async function loadHubAvatar(): Promise<void> {
   const seq = ++hubSeq
   hubPreviewUrl.value = ''
-  if (!props.hubAvatarUrl) return
+  if (!props.customAvatarUrl) return
   try {
-    const url = await loadHubAvatarUrl(props.agentId, props.hubAvatarUrl)
+    const url = await loadHubAvatarUrl(props.agentId, props.customAvatarUrl)
     if (seq === hubSeq) hubPreviewUrl.value = url
   } catch { /* fall back to native avatar */ }
 }
 
 watch(() => props.agentId, load, { immediate: true })
-watch(() => [props.agentId, props.hubAvatarUrl] as const, loadHubAvatar, { immediate: true })
+watch(() => [props.agentId, props.customAvatarUrl] as const, loadHubAvatar, { immediate: true })
 watch(avatarMotionEnabled, refreshMedia)
 watch(scene, () => { if (avatar.value) void refreshMedia() })
 onBeforeUnmount(() => {
