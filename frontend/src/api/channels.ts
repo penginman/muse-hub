@@ -7,6 +7,7 @@ import type {
   LiveRunItemOut,
   MessageOut,
   PageData,
+  SharedWorkspaceOut,
   ThreadOut,
 } from '@/types/muse'
 
@@ -131,6 +132,8 @@ export const channelApi = {
       `/api/channels/${channelId}/context/burn-memory`,
       { method: 'POST', body: JSON.stringify(body) },
     ),
+  sharedWorkspace: (channelId: number) =>
+    apiRequest<SharedWorkspaceOut>(`/api/channels/${channelId}/shared-workspace`),
   liveStatus: (channelId: number) =>
     apiRequest<{ channel_id: number; items: LiveRunItemOut[]; total: number }>(`/api/channels/${channelId}/live-status`),
 }

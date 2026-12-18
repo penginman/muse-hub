@@ -19,6 +19,10 @@ const emit = defineEmits<{ (e: 'toast', payload: { text: string; tone: 'info' | 
 
 type ToolMode = 'edit' | 'preview' | 'diff'
 
+// Phase 1 of the shared-workspace rollout hides the hubctl health/repair
+// entry point; keep the implementation around for the phase-2 cleanup.
+const SHOW_HUBCTL_BUTTON = false
+
 const mode = ref<ToolMode>('edit')
 const memoryBusy = ref<'' | 'consolidate' | 'reindex'>('')
 const hubctlChecking = ref(false)
@@ -118,7 +122,7 @@ async function runMemory(action: 'consolidate' | 'reindex'): Promise<void> {
   }
 }
 
-watch(() => props.agent?.id, () => { void loadHubctl() }, { immediate: true })
+watch(() => props.agent?.id, () => { if (SHOW_HUBCTL_BUTTON) void loadHubctl() }, { immediate: true })
 watch(() => [props.agent?.id, props.file], () => { void loadBaseline() }, { immediate: true })
 </script>
 
@@ -157,6 +161,7 @@ watch(() => [props.agent?.id, props.file], () => { void loadBaseline() }, { imme
         <Loader2 v-if="memoryBusy === 'reindex'" class="h-3.5 w-3.5 animate-spin" />
         <RefreshCw v-else class="h-3.5 w-3.5" />{{ $t('vm.0076') }}</button>
       <button
+        v-if="SHOW_HUBCTL_BUTTON"
         type="button"
         class="inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] disabled:opacity-50"
         :class="hubctlReady

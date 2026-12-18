@@ -5,6 +5,7 @@ import ChannelFilesPane from '@/components/channels/ChannelFilesPane.vue'
 import ChannelMemoryPane from '@/components/channels/ChannelMemoryPane.vue'
 import ChannelMembersPane from '@/components/channels/ChannelMembersPane.vue'
 import ChannelThreadsPane from '@/components/channels/ChannelThreadsPane.vue'
+import ChannelWorkspacePane from '@/components/channels/ChannelWorkspacePane.vue'
 import ChannelSchedulePane from '@/components/tasks/ChannelSchedulePane.vue'
 import NativeActivityGoalsPane from '@/components/tasks/NativeActivityGoalsPane.vue'
 import TaskBoardPanel from '@/components/tasks/TaskBoardPanel.vue'
@@ -80,6 +81,7 @@ const scheduleCount = computed(() => {
         <button class="h-full px-1.5 sm:px-0 shrink-0" :class="activeTab === 'schedules' ? 'tab-active' : 'hover:text-[#111113]'" @click="emit('changeTab', 'schedules')">{{ $t('layout.0040') }}<template v-if="scheduleCount > 0"> ({{ scheduleCount }})</template></button>
         <button class="h-full px-1.5 sm:px-0 shrink-0" :class="activeTab === 'files' ? 'tab-active' : 'hover:text-[#111113]'" @click="emit('changeTab', 'files')">{{ $t('chat.0004') }}{{ mediaCount }})</button>
         <button class="h-full px-1.5 sm:px-0 shrink-0" :class="activeTab === 'ctx' ? 'tab-active' : 'hover:text-[#111113]'" @click="emit('changeTab', 'ctx')">{{ $t('layout.0041') }}{{ memoryCount }})</button>
+        <button class="h-full px-1.5 sm:px-0 shrink-0" :class="activeTab === 'workspace' ? 'tab-active' : 'hover:text-[#111113]'" @click="emit('changeTab', 'workspace')">{{ $t('layout.0076') }}</button>
       </div>
       <button type="button" :title="$t('common.3889')" class="w-9 h-9 sm:w-7 sm:h-7 -mr-1 sm:mr-0 rounded-lg pressable text-[#8A8A93] hover:text-[#111113] hover:bg-black/[0.05] shrink-0 flex items-center justify-center" @click="emit('close')" :aria-label="$t('common.3889')"><X class="w-4 h-4" /></button>
     </div>
@@ -126,6 +128,7 @@ const scheduleCount = computed(() => {
       @clear-expired-muse-tasks="emit('clearExpiredMuseTasks', $event)"
     />
     <ChannelFilesPane v-else-if="activeTab === 'files'" :messages="messages" :loading="loading" @preview-image="emit('previewImage', $event)" @jump-message="emit('jumpMessage', $event)" />
+    <ChannelWorkspacePane v-else-if="activeTab === 'workspace'" :channel-id="channelId" />
     <ChannelMemoryPane v-else :channel-id="channelId" :context-bundle="contextBundle" :agents="agents" @pin-context="emit('pinContext', $event)" @delete-context="emit('deleteContext', $event)" @refresh-context="emit('refreshContext')" @toast="emit('toast', $event)" />
   </aside>
 </template>
