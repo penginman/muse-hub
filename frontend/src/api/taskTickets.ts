@@ -1,28 +1,37 @@
 import { apiRequest } from './client'
 
 /**
- * Task-ticket API contract (aligned with backend):
- *   GET    /api/channels/{channel_id}/task-tickets
- *   POST   /api/channels/{channel_id}/task-tickets            {title, assignee_agent_id, detail}
- *   GET    /api/channels/{channel_id}/task-tickets/{id}
- *   POST   /api/channels/{channel_id}/task-tickets/{id}/cancel
- *   POST   /api/channels/{channel_id}/task-tickets/{id}/review {action: 'approve'|'reject', note}
+ * Task-ticket API (backend contract, aligned with agent/atuo/task-ticket):
+ *   GET  /api/channels/{channel_id}/tickets?status=   -> {items:[ticket]}
+ *   POST /api/channels/{channel_id}/tickets           {title, detail, assignee_agent_id}
+ *   GET  /api/channels/{channel_id}/tickets/{id}
+ *   POST /api/channels/{channel_id}/tickets/{id}/cancel|close|reject  {note}
+ * Ticket: {id, channel_id, title, detail, result, review_note, status,
+ *          assignee_agent_id, assignee_handle, source_message_id, ...}
  */
 export const taskTicketApi = {
   list: (channelId: number) =>
-    apiRequest<unknown>(`/api/channels/${channelId}/task-tickets`),
+    apiRequest<unknown>(`/api/channels/${channelId}/tickets`),
   create: (channelId: number, body: { title: string; assignee_agent_id: number | null; detail: string }) =>
-    apiRequest<unknown>(`/api/channels/${channelId}/task-tickets`, {
+    apiRequest<unknown>(`/api/channels/${channelId}/tickets`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
   detail: (channelId: number, ticketId: number) =>
-    apiRequest<unknown>(`/api/channels/${channelId}/task-tickets/${ticketId}`),
-  cancel: (channelId: number, ticketId: number) =>
-    apiRequest<unknown>(`/api/channels/${channelId}/task-tickets/${ticketId}/cancel`, { method: 'POST' }),
-  review: (channelId: number, ticketId: number, body: { action: 'approve' | 'reject'; note: string }) =>
-    apiRequest<unknown>(`/api/channels/${channelId}/task-tickets/${ticketId}/review`, {
+    apiRequest<unknown>(`/api/channels/${channelId}/tickets/${ticketId}`),
+  cancel: (channelId: number, ticketId: number, note = '') =>
+    apiRequest<unknown>(`/api/channels/${channelId}/tickets/${ticketId}/cancel`, {
       method: 'POST',
-      body: JSON.stringify(body),
+      body: JSON.stringify({ note }),
+    }),
+  close: (channelId: number, ticketId: number, note = '') =>
+    apiRequest<unknown>(`/api/channels/${channelId}/tickets/${ticketId}/close`, {
+      method: 'POST',
+      body: JSON.stringify({ note }),
+    }),
+  reject: (channelId: number, ticketId: number, note = '') =>
+    apiRequest<unknown>(`/api/channels/${channelId}/tickets/${ticketId}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ note }),
     }),
 }

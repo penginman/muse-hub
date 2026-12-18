@@ -58,7 +58,7 @@ export function normalizeTicket(raw: RawTicket): TaskTicket {
     assigneeAgentId: num(raw.assignee_agent_id),
     assigneeHandle: text(raw.assignee_handle).replace(/^@/, ''),
     status: normalizeTicketStatus(raw.status),
-    sourceMessageId: num(raw.source_message_id) ?? num(raw.message_id),
+    sourceMessageId: num(raw.source_message_id) ?? num(raw.card_message_id) ?? num(raw.message_id),
     updatedAt: text(raw.updated_at) || text(raw.created_at),
     createdAt: text(raw.created_at),
   }

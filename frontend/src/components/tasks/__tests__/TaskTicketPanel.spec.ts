@@ -4,10 +4,10 @@ import TaskTicketPanel from '@/components/tasks/TaskTicketPanel.vue'
 import { archivedTickets, groupTickets, normalizeTicketList } from '@/utils/taskTickets'
 import type { AgentOut } from '@/types/muse'
 
-const { list, create, detail, cancel, review } = vi.hoisted(() => ({
-  list: vi.fn(), create: vi.fn(), detail: vi.fn(), cancel: vi.fn(), review: vi.fn(),
+const { list, create, detail, cancel, close, reject } = vi.hoisted(() => ({
+  list: vi.fn(), create: vi.fn(), detail: vi.fn(), cancel: vi.fn(), close: vi.fn(), reject: vi.fn(),
 }))
-vi.mock('@/api/taskTickets', () => ({ taskTicketApi: { list, create, detail, cancel, review } }))
+vi.mock('@/api/taskTickets', () => ({ taskTicketApi: { list, create, detail, cancel, close, reject } }))
 
 const agents = [
   { id: 1, handle: 'muse-63rw', display_name: '阿枢' },
@@ -37,7 +37,7 @@ describe('taskTickets adapter', () => {
 
 describe('TaskTicketPanel', () => {
   beforeEach(() => {
-    list.mockReset(); create.mockReset(); detail.mockReset(); cancel.mockReset(); review.mockReset()
+    list.mockReset(); create.mockReset(); detail.mockReset(); cancel.mockReset(); close.mockReset(); reject.mockReset()
     list.mockResolvedValue(payload)
     detail.mockRejectedValue(new Error('no detail'))
   })
@@ -81,7 +81,7 @@ describe('TaskTicketPanel', () => {
   })
 
   it('待审查单可通过关单', async () => {
-    review.mockResolvedValue({})
+    close.mockResolvedValue({})
     const wrapper = mount(TaskTicketPanel, { props: { channelId: 7, agents } })
     await flushPromises()
     await wrapper.findAll('button').find((b) => b.text().includes('审查单'))!.trigger('click')
@@ -89,7 +89,7 @@ describe('TaskTicketPanel', () => {
     expect(wrapper.text()).toContain('做完了')
     await wrapper.findAll('button').find((b) => b.text().includes('通过关单'))!.trigger('click')
     await flushPromises()
-    expect(review).toHaveBeenCalledWith(7, 2, { action: 'approve', note: '' })
+    expect(close).toHaveBeenCalledWith(7, 2, '')
     wrapper.unmount()
   })
 })

@@ -141,8 +141,10 @@ async function act(ticket: TaskTicket, action: 'cancel' | 'approve' | 'reject'):
   if (!props.channelId || pendingAction.value) return
   pendingAction.value = `${action}-${ticket.id}`
   try {
-    if (action === 'cancel') await taskTicketApi.cancel(props.channelId, ticket.id)
-    else await taskTicketApi.review(props.channelId, ticket.id, { action, note: (reviewNotes.value[ticket.id] ?? '').trim() })
+    const note = (reviewNotes.value[ticket.id] ?? '').trim()
+    if (action === 'cancel') await taskTicketApi.cancel(props.channelId, ticket.id, note)
+    else if (action === 'approve') await taskTicketApi.close(props.channelId, ticket.id, note)
+    else await taskTicketApi.reject(props.channelId, ticket.id, note)
     await load()
   } catch (error) {
     emit('toast', { text: error instanceof Error ? error.message : i18nText('tasks.0425'), tone: 'error' })
