@@ -223,3 +223,16 @@ class TaskOut(BaseModel):
 class TaskDetail(TaskOut):
     agent_runs: list[AgentRunOut] = Field(default_factory=list)
     events: list[TaskEventOut] = Field(default_factory=list)
+
+
+class TicketCreate(BaseModel):
+    """Lightweight manual ticket: title + assignee + detail only."""
+
+    title: str = Field(min_length=1, max_length=200)
+    detail: str = Field(min_length=1, max_length=20000)
+    assignee_agent_id: int | None = Field(default=None, gt=0)
+    assignee_handle: str | None = Field(default=None, max_length=64)
+
+
+class TicketAction(BaseModel):
+    note: str = Field(default="", max_length=4000)

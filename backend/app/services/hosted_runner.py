@@ -12,13 +12,14 @@ from app.core.config import settings
 from app.core.db import SessionLocal, release_connection
 from app.core.exceptions import ConflictError, ForbiddenError
 from app.core.security import decrypt_secret
-from app.models import Agent, AgentRun, AgentRunStep, ChannelMember, Message, Task
+from app.models import Agent, AgentRun, AgentRunStep, Channel, ChannelMember, Message, Task
 from app.models.base import utcnow
 from app.realtime.hub import manager
 from app.schemas.bridge import AgentMessageIn, TaskCompleteIn
 from app.services import (
     agent_memory_service, bridge_service, channel_service, context_service,
     discussion_service, error_text, llm_connectivity_service, task_service,
+    task_ticket_service,
 )
 
 logger = logging.getLogger("muse.hosted_runner")
@@ -115,6 +116,11 @@ def _system_prompt(agent: Agent, context: dict) -> str:
         "被提到或派活、只需示意收到时，只回一个贴合语境的表情（不限定种类，可以有趣味有灵性），"
         "不要发文字客套；需要实质答复或执行时再正常回复。"
     )
+    parts.append(
+        "任务单：主管派活带【任务单】标题：/负责人：@handle/详情：【/任务单】（不要另外 @负责人）；"
+        "成员完成带【任务完成 #单号】结果【/任务完成】并 @主管；"
+        "主管审查带【任务审查 #单号 通过】或【任务审查 #单号 打回】意见【/任务审查】。"
+    )
     rules = [_clip_text(item.get("content"), 120) for item in (context.get("tier1") or [])[:5]]
     if rules:
         parts.append("【长期规则】\n" + "\n".join(f"- {rule}" for rule in rules if rule))
@@ -127,7 +133,10 @@ def _system_prompt(agent: Agent, context: dict) -> str:
 def _build_messages(agent: Agent, task: Task, context: dict, discussion: str = "") -> list[dict]:
     """Compose a compact chat prompt from the three-tier context."""
     if getattr(task, "id", None) is not None:
-        current = f"【任务 #{task.id}】{task.title}\n要求：{task.instruction}"
+        current = (
+            f"【任务单 #{task.id}】{task.title}\n要求：{task.instruction}\n\n"
+            f"完成后带【任务完成 #{task.id}】结果说明【/任务完成】并 @主管。"
+        )
     else:
         current = str(getattr(task, "instruction", "") or "")
         original = str(context.get("interrupted_instruction") or "").strip()
@@ -137,6 +146,15 @@ def _build_messages(agent: Agent, task: Task, context: dict, discussion: str = "
                 "请把下面两条合并处理，只回复一条，不要分别回复，也不要提及打断或系统机制。\n"
                 f"被打断的原指令：{original[:4000]}\n新指令：{current[:4000]}"
             )
+    tickets = context.get("open_tickets") or []
+    if tickets and getattr(task, "id", None) is None:
+        lines = [
+            f"- #{row.get('id')}《{row.get('title')}》{row.get('status')} "
+            f"负责人 @{row.get('assignee_handle') or '?'}"
+            + (f" 结果：{str(row['result'])[:200]}" if row.get("result") else "")
+            for row in tickets[:20]
+        ]
+        current = current + "\n\n【本频道未结任务单】审查时引用单号：\n" + "\n".join(lines)
     if discussion:
         current = f"{current}\n\n{discussion}"
     trigger_id = context.get("trigger_message_id")
@@ -222,6 +240,10 @@ def _prepare_run(db, run: AgentRun, agent: Agent) -> tuple[Task, str, dict] | No
     thread_id = trigger.thread_id if trigger is not None else None
     context = context_service.get_context(db, run.channel_id, thread_id)
     context["trigger_message_id"] = run.trigger_message_id
+    channel = db.get(Channel, run.channel_id)
+    if channel is not None and channel.channel_type == "group":
+        context["open_tickets"] = task_ticket_service.open_tickets_summary(
+            db, channel, agent.id)
     if getattr(run, "interrupted_run_id", None):
         interrupted = db.get(AgentRun, run.interrupted_run_id)
         old_trigger = (
