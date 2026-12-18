@@ -8,7 +8,7 @@ from sqlalchemy import select
 from app.core.db import SessionLocal, release_connection
 from app.models import Agent, AgentRun, Channel, ChannelMember, Message
 from app.models.base import utcnow
-from app.services import agent_memory_service, bridge_service, muse_direct_client, notification_service, router_service, shared_workspace_service, task_ticket_service
+from app.services import agent_avatar_service, agent_memory_service, bridge_service, muse_direct_client, notification_service, router_service, shared_workspace_service, task_ticket_service
 from app.services.muse_direct_runtime.approvals import _mark_auth_expired
 from app.services.muse_direct_runtime.attachments import _save_vm_attachments
 from app.services.muse_direct_runtime.helpers import _agent_channel, _try_auto_refresh
@@ -55,6 +55,8 @@ def _route_synced_message(db, channel: Channel, message: Message, agent=None) ->
     Agent senders without mentions route to nobody, so this only wakes
     explicitly mentioned peers (pure-ack and hop guards still apply).
     """
+    if agent is not None:
+        agent_avatar_service.process_message_marker(db, message, agent)
     if channel.channel_type == "group":
         router_service.route_message(db, channel, message, "chat")
         if agent is not None:

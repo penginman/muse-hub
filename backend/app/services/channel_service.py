@@ -58,6 +58,7 @@ def channels_to_dicts(db: Session, channels: list[Channel]) -> list[dict]:
             "display_name": agent.display_name,
             "auto_reply": member.auto_reply,
             "channel_role": member.channel_role,
+            "custom_avatar_url": agent.custom_avatar_url,
             "joined_at": member.joined_at,
         })
     return [_serialize_channel(channel, grouped.get(channel.id, [])) for channel in channels]

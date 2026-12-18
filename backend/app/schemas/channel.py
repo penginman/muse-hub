@@ -44,6 +44,7 @@ class ChannelMemberOut(BaseModel):
     display_name: str
     auto_reply: bool
     channel_role: str = "member"
+    custom_avatar_url: str | None = None
     joined_at: datetime
 
 

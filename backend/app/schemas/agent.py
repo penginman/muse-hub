@@ -83,6 +83,9 @@ class AgentOut(BaseModel):
     quota_topup_balance: int | None = None
     quota_resets_at: int | None = None
     quota_checked_at: datetime | None = None
+    custom_avatar_file_id: str | None = None
+    custom_avatar_url: str | None = None
+    custom_avatar_updated_at: datetime | None = None
     created_at: datetime
 
 

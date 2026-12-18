@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 from fastapi.security import HTTPAuthorizationCredentials
@@ -40,7 +41,8 @@ from app.schemas.workspace import BurnPersonaRequest, UserProfileSyncRequest, Wo
 from app.models import Agent, Task, User
 from app.services import error_text
 from app.services import (
-    agent_service, cloud_login_cdp, dispatch_service, llm_connectivity_service,
+    agent_avatar_service, agent_service, bridge_service, cloud_login_cdp,
+    dispatch_service, llm_connectivity_service, media_service,
     muse_direct_client,
     muse_direct_runner, task_service, workspace_service,
 )
@@ -328,6 +330,50 @@ def get_agent(agent_id: int, db: Session = Depends(get_db)) -> dict:
     """Return a single agent's public profile."""
     agent = agent_service.get_agent(db, agent_id)
     return {"data": AgentOut.model_validate(agent)}
+
+
+@router.get("/{agent_id}/custom-avatar")
+def get_custom_avatar(agent_id: int, db: Session = Depends(get_db)):
+    """Stream the Hub custom avatar image; 404 means use the native avatar."""
+    agent = agent_service.get_agent(db, agent_id)
+    if not agent.custom_avatar_file_id:
+        raise NotFoundError("该智能体没有自定义头像")
+    path, metadata = media_service.get_file_path(agent.custom_avatar_file_id)
+    return FileResponse(
+        path, media_type=metadata["mime"],
+        headers={"X-Content-Type-Options": "nosniff",
+                 "Cache-Control": "private, max-age=3600"},
+    )
+
+
+@router.post("/{agent_id}/custom-avatar", response_model=Data[dict])
+async def upload_custom_avatar(
+    agent_id: int, file: UploadFile = File(...), db: Session = Depends(get_db)
+) -> dict:
+    """Admin uploads a custom avatar image for one agent."""
+    agent = agent_service.get_agent(db, agent_id)
+    data = await file.read(media_service.MAX_UPLOAD_BYTES + 1)
+    metadata = media_service.save_bytes(data, file.filename or "", file.content_type)
+    if metadata["kind"] != "image":
+        raise AppError("头像必须是图片文件", status_code=400)
+    result = agent_avatar_service.set_avatar(db, agent, metadata["file_id"])
+    await bridge_service.broadcast_agent_updated(db, agent)
+    return {"data": result}
+
+
+@router.delete("/{agent_id}/custom-avatar", response_model=Data[dict])
+async def reset_custom_avatar(agent_id: int, db: Session = Depends(get_db)) -> dict:
+    """Admin resets one agent back to its native Muse avatar."""
+    agent = agent_service.get_agent(db, agent_id)
+    result = agent_avatar_service.clear_avatar(db, agent)
+    await bridge_service.broadcast_agent_updated(db, agent)
+    return {"data": result}
+
+
+@router.post("/{agent_id}/custom-avatar/reset", response_model=Data[dict])
+async def reset_custom_avatar_post(agent_id: int, db: Session = Depends(get_db)) -> dict:
+    """POST alias of the reset endpoint for simple frontend buttons."""
+    return await reset_custom_avatar(agent_id, db)
 
 
 @router.patch("/{agent_id}", response_model=Data[AgentOut])
