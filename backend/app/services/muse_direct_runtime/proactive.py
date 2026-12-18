@@ -8,8 +8,7 @@ from sqlalchemy import select
 from app.core.db import SessionLocal, release_connection
 from app.models import Agent, AgentRun, Channel, ChannelMember, Message
 from app.models.base import utcnow
-from app.realtime.hub import manager
-from app.services import agent_memory_service, bridge_service, context_service, muse_direct_client, notification_service, shared_workspace_service
+from app.services import agent_memory_service, bridge_service, muse_direct_client, notification_service, router_service, shared_workspace_service
 from app.services.muse_direct_runtime.approvals import _mark_auth_expired
 from app.services.muse_direct_runtime.attachments import _save_vm_attachments
 from app.services.muse_direct_runtime.helpers import _agent_channel, _try_auto_refresh
@@ -47,8 +46,22 @@ def _proactive_channel(db, agent: Agent) -> Channel | None:
             return general
     return _agent_channel(db, agent)
 
+def _route_synced_message(db, channel: Channel, message: Message) -> None:
+    """Route a synced agent message like a normal reply.
+
+    Late replies delivered after the wait window (and proactive pushes)
+    used to bypass routing entirely: the bubble appeared in the channel
+    but an @mention inside it never triggered the mentioned member.
+    Agent senders without mentions route to nobody, so this only wakes
+    explicitly mentioned peers (pure-ack and hop guards still apply).
+    """
+    if channel.channel_type == "group":
+        router_service.route_message(db, channel, message, "chat")
+
+
 def _build_proactive_message(
-    agent: Agent, channel: Channel, rich: dict, *, proactive_badge: bool = True, db=None
+    agent: Agent, channel: Channel, rich: dict, *, proactive_badge: bool = True,
+    db=None, hop_count: int = 1,
 ) -> Message | None:
     """Persist one proactive push or async follow-up with its rich metadata."""
     text = str(rich.get("text") or "").strip()
@@ -67,7 +80,8 @@ def _build_proactive_message(
     message = Message(
         channel_id=channel.id, sender_type="agent", sender_id=agent.id,
         sender_name=agent.handle, msg_type="chat", content=text or "（附件媒体）",
-        mentions_json="[]", hop_count=0,
+        mentions_json=json.dumps(router_service.parse_mentions(text), ensure_ascii=False),
+        hop_count=hop_count,
         meta_json=json.dumps(meta, ensure_ascii=False),
     )
     agent.last_seen_seq = max(agent.last_seen_seq, int(rich.get("seq") or 0))
@@ -146,11 +160,15 @@ def _sync_scheduled_task_runs(db, agent: Agent, channel: Channel, already_pushed
             channel_id=channel.id, sender_type="agent", sender_id=agent.id,
             sender_name=agent.handle, msg_type="chat",
             content=f"⏰ 定时任务「{title}」已触发：\n{summary}",
-            mentions_json="[]", hop_count=0,
+            mentions_json=json.dumps(
+                router_service.parse_mentions(summary), ensure_ascii=False
+            ),
+            hop_count=1,
             meta_json=json.dumps({"choices": [], "proactive_push": True}, ensure_ascii=False),
         )
         db.add(msg)
         db.flush()
+        _route_synced_message(db, channel, msg)
         created.append(msg.id)
         notification_service.notify_webhook("proactive_push", f"@{agent.handle} 定时任务触发", msg.content[:500])
     return created
@@ -200,11 +218,15 @@ def _sync_channel_session_followups(
             )
             reacted = True
             continue
-        message = _build_proactive_message(agent, channel, rich, proactive_badge=False, db=db)
+        hop_count = background_run.hop_count + 1 if background_run is not None else 1
+        message = _build_proactive_message(
+            agent, channel, rich, proactive_badge=False, db=db, hop_count=hop_count
+        )
         if message is None:
             continue
         db.add(message)
         db.flush()
+        _route_synced_message(db, channel, message)
         created.append(message.id)
     _session_seen_seq[key] = max(cursor, max_seq)
     if max_seq > agent.last_seen_seq:
@@ -304,6 +326,7 @@ def _sync_main_proactive(db, agent: Agent, channel: Channel, our_node_id: str) -
             continue
         db.add(message)
         db.flush()
+        _route_synced_message(db, channel, message)
         created.append(message.id)
         notification_service.notify_webhook(
             "proactive_push", f"@{agent.handle} 主动推送", (message.content or "")[:500]
@@ -335,9 +358,7 @@ async def sync_proactive_pushes_once() -> int:
             for message_id in message_ids:
                 message = db.get(Message, message_id)
                 if message is not None:
-                    await manager.broadcast(
-                        message.channel_id, "message.created", context_service.message_to_dict(message)
-                    )
+                    await bridge_service.broadcast_message_result(db, message)
             count += len(message_ids)
     return count
 
