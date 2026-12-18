@@ -226,8 +226,8 @@ def _run_item(db: Session, run: AgentRun) -> dict:
     }
 
 
-def _deliver_runs(db: Session, runs: list[AgentRun]) -> None:
-    """Mark delivered queued runs as running exactly once, with seen ack."""
+def _deliver_runs(db: Session, runs: list[AgentRun]) -> list[int]:
+    """Mark delivered queued runs running once; return seen-acked trigger ids."""
     started = []
     for run in runs:
         claim = db.execute(
@@ -238,11 +238,25 @@ def _deliver_runs(db: Session, runs: list[AgentRun]) -> None:
         if claim.rowcount:
             started.append(run)
     db.commit()
+    seen_ids: list[int] = []
     for run in started:
         agent = db.get(Agent, run.agent_id)
         trigger = db.get(Message, run.trigger_message_id)
-        if agent is not None:
-            agent_memory_service.add_seen_reaction(db, agent, trigger)
+        if agent is not None and agent_memory_service.add_seen_reaction(
+            db, agent, trigger
+        ) is not None:
+            seen_ids.append(trigger.id)
+    return seen_ids
+
+
+async def broadcast_seen_reactions(db: Session, message_ids: list[int]) -> None:
+    """Push message.updated for triggers that just got a seen reaction."""
+    for message_id in message_ids:
+        message = db.get(Message, message_id)
+        if message is not None:
+            await manager.broadcast(
+                message.channel_id, "message.updated",
+                context_service.message_to_dict(message))
 
 
 def _resolved_interactions(db: Session, agent_id: int) -> list[dict]:
@@ -288,10 +302,13 @@ def inbox(db: Session, agent: Agent, limit: int = 10) -> dict:
             break
         runs.append(run)
     items = [_run_item(db, run) for run in runs]
-    _deliver_runs(db, runs)
+    seen_ids = _deliver_runs(db, runs)
     interactions = _resolved_interactions(db, agent.id)
     secrets = secret_service.take_ephemeral(agent.id)
-    return {"items": items, "runs": items, "interactions": interactions, "secrets": secrets, "timeout": False}
+    return {
+        "items": items, "runs": items, "interactions": interactions,
+        "secrets": secrets, "timeout": False, "_seen_message_ids": seen_ids,
+    }
 
 
 async def poll(db: Session, agent: Agent, timeout: float, limit: int = 10) -> dict:
@@ -305,6 +322,7 @@ async def poll(db: Session, agent: Agent, timeout: float, limit: int = 10) -> di
             return {"items": [], "runs": [], "interactions": [], "secrets": [], "timeout": True}
         data = inbox(db, current, limit)
         if data["items"] or data["interactions"] or data["secrets"] or timeout <= 0:
+            await broadcast_seen_reactions(db, data.pop("_seen_message_ids", []))
             return data
         remaining = deadline - asyncio.get_running_loop().time()
         if remaining <= 0:
@@ -473,11 +491,16 @@ def post_message(
     hop_count = (trigger.hop_count + 1) if trigger is not None else 1
     content = payload.content
     leading_emojis, body = agent_memory_service.split_leading_emoji(content)
-    if leading_emojis and trigger is not None:
+    if leading_emojis and trigger is not None and trigger.channel_id == channel.id:
         # First-line emoji becomes a reaction on the trigger; body posts.
-        agent_memory_service.add_reactions(
-            db, agent, channel.id, trigger.id, leading_emojis)
-        content = body
+        # Any reaction failure falls back to posting the original text.
+        try:
+            agent_memory_service.add_reactions(
+                db, agent, channel.id, trigger.id, leading_emojis)
+            content = body
+        except Exception:  # noqa: BLE001 - never lose the reply body
+            db.rollback()
+            leading_emojis = []
     message = Message(
         channel_id=channel.id, thread_id=payload.thread_id, sender_type="agent", sender_id=agent.id,
         sender_name=agent.handle, msg_type="chat", content=content,
@@ -488,7 +511,7 @@ def post_message(
     db.add(message)
     db.flush()
     result = router_service.route_message(db, channel, message, "chat")
-    if leading_emojis and trigger is not None:
+    if leading_emojis and trigger is not None and content != payload.content:
         result["seen_reaction_message_id"] = trigger.id
     avatar = agent_avatar_service.process_message_marker(db, message, agent)
     if avatar is not None:

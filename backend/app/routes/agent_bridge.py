@@ -59,14 +59,17 @@ async def heartbeat(
 
 
 @router.get("/api/agent-bridge/inbox", response_model=Data[dict])
-def inbox(
+async def inbox(
     limit: int = Query(default=10, ge=1, le=50),
     agent: Agent = Depends(get_current_agent),
     db: Session = Depends(get_db),
 ) -> dict:
     """Immediately return queued runs with their layered context."""
     interaction_service.expire_stale(db)
-    return {"data": bridge_service.inbox(db, agent, limit)}
+    data = bridge_service.inbox(db, agent, limit)
+    await bridge_service.broadcast_seen_reactions(
+        db, data.pop("_seen_message_ids", []))
+    return {"data": data}
 
 
 @router.get("/api/agent-bridge/poll", response_model=Data[dict])
