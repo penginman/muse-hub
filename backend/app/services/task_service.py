@@ -54,6 +54,8 @@ def run_to_dict(run: AgentRun, steps: list[AgentRunStep] | None = None) -> dict:
         "trigger_type": run.trigger_type,
         "status": run.status,
         "hop_count": run.hop_count,
+        "priority": getattr(run, "priority", 0),
+        "interrupted_run_id": getattr(run, "interrupted_run_id", None),
         "error_detail": run.error_detail,
         "started_at": run.started_at,
         "finished_at": run.finished_at,

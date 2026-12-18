@@ -4,13 +4,14 @@ import json
 import re
 from datetime import timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.models import Agent, AgentRun, Channel, ChannelMember, Message, RoutingDecision, Task, User
 from app.models.base import utcnow
 from app.schemas.message import MessageCreate
 from app.services import channel_service, media_service
+from app.services.muse_direct.cancellation import interrupt_agent
 
 MENTION_RE = re.compile(r"(?<![\w@])@([a-zA-Z0-9][a-zA-Z0-9_-]*)")
 PURE_ACK_RE = re.compile(
@@ -158,6 +159,97 @@ def _cancel_auto_continuations(db: Session, channel: Channel) -> list[int]:
     )
 
 
+def _supervisor_agent_id(db: Session, channel: Channel) -> int | None:
+    """Resolve the channel supervisor: default agent, supervisor role, coordinator."""
+    if channel.default_agent_id is not None:
+        member = db.scalar(select(ChannelMember.id).where(
+            ChannelMember.channel_id == channel.id,
+            ChannelMember.agent_id == channel.default_agent_id,
+        ))
+        if member is not None:
+            return channel.default_agent_id
+    member = db.scalar(select(ChannelMember).where(
+        ChannelMember.channel_id == channel.id,
+        ChannelMember.channel_role == "supervisor",
+    ).order_by(ChannelMember.id.asc()).limit(1))
+    if member is not None:
+        return member.agent_id
+    if channel.channel_type == "dm" and channel.dm_agent_id is not None:
+        agent = db.get(Agent, channel.dm_agent_id)
+        if agent is not None and (agent.role or "").lower() == "coordinator":
+            return agent.id
+        return None
+    agent_id = db.scalar(
+        select(Agent.id)
+        .join(ChannelMember, ChannelMember.agent_id == Agent.id)
+        .where(
+            ChannelMember.channel_id == channel.id,
+            func.lower(Agent.role) == "coordinator",
+            ChannelMember.channel_role != "observer",
+        )
+        .order_by(ChannelMember.id.asc()).limit(1)
+    )
+    return agent_id
+
+
+def _interrupt_supervisor_chat(
+    db: Session, channel: Channel, runs: list[AgentRun]
+) -> list[dict]:
+    """Interrupt the supervisor's running chat run when admin interjects.
+
+    Only a non-task run in this same channel is interrupted; worker task
+    runs and runs in other channels keep going. The new run links back to
+    the interrupted one so its prompt can merge both instructions, and it
+    jumps the agent's queue. Local cancellation is signalled by the caller
+    after commit; remote cancellation is the route layer's job.
+    """
+    supervisor_id = _supervisor_agent_id(db, channel)
+    new_run = next((run for run in runs if run.agent_id == supervisor_id), None)
+    if supervisor_id is None or new_run is None:
+        return []
+    running = list(db.scalars(
+        select(AgentRun).where(
+            AgentRun.channel_id == channel.id,
+            AgentRun.agent_id == supervisor_id,
+            AgentRun.status == "running",
+            AgentRun.task_id.is_(None),
+            AgentRun.trigger_type.in_(AUTO_CONTINUATION_TRIGGER_TYPES),
+            AgentRun.id != new_run.id,
+        ).order_by(AgentRun.id.asc())
+    ).all())
+    snapshots: list[dict] = []
+    for run in running:
+        claimed = db.execute(
+            update(AgentRun)
+            .where(AgentRun.id == run.id, AgentRun.status == "running")
+            .values(
+                status="interrupted", finished_at=utcnow(),
+                error_detail="interrupted_by_admin",
+            )
+        )
+        if claimed.rowcount:
+            snapshots.append({
+                "run_id": run.id, "agent_id": run.agent_id,
+                "trigger_message_id": run.trigger_message_id,
+            })
+    if not snapshots:
+        return []
+    new_run.interrupted_run_id = snapshots[-1]["run_id"]
+    queued_max = db.scalar(select(func.max(AgentRun.priority)).where(
+        AgentRun.agent_id == supervisor_id,
+        AgentRun.status == "queued",
+        AgentRun.id != new_run.id,
+    ))
+    new_run.priority = max(int(queued_max or 0) + 1, 1)
+    agent = db.get(Agent, supervisor_id)
+    if agent is not None:
+        agent.status = "working"
+        agent.current_task_id = None
+        agent.current_step = "已收到插话，合并处理中"
+        agent.progress = 15
+    return snapshots
+
+
 def _existing_result(db: Session, message: Message) -> dict | None:
     """Return the prior routing outcome when a message is replayed."""
     decision = db.scalar(select(RoutingDecision).where(RoutingDecision.message_id == message.id))
@@ -171,22 +263,28 @@ def _existing_result(db: Session, message: Message) -> dict | None:
     }
 
 
-def _route_dm(db: Session, channel: Channel, message: Message) -> dict:
+def _route_dm(db: Session, channel: Channel, message: Message, human_interrupt: bool = False) -> dict:
     """DM messages trigger their target agent directly without an @ mention."""
     target = db.get(Agent, channel.dm_agent_id) if channel.dm_agent_id else None
     cancelled = _cancel_auto_continuations(db, channel) if message.sender_type == "human" else []
     targets = [target] if target is not None and message.sender_type == "human" else []
     runs = _create_runs(db, channel, message, targets, "router")
+    interrupted = (
+        _interrupt_supervisor_chat(db, channel, runs) if human_interrupt else []
+    )
     decision = _write_decision(
         db, channel, message, "dm", [target.handle] if target else [], [run.agent_id for run in runs],
         "私聊消息直达目标智能体",
     )
     db.commit()
+    for item in interrupted:
+        interrupt_agent(item["agent_id"])
     return {
         "triggered_agent_ids": [run.agent_id for run in runs],
         "routing_strategy": "dm",
         "hop_limit_reached": False,
         "cancelled_run_ids": cancelled,
+        "interrupted_runs": interrupted,
         "routing_decision_id": decision.id,
     }
 
@@ -333,7 +431,10 @@ def _round_robin(
     return [agents[(start + offset) % len(agents)] for offset in range(count)]
 
 
-def route_message(db: Session, channel: Channel, message: Message, dispatch_mode: str = "chat") -> dict:
+def route_message(
+    db: Session, channel: Channel, message: Message, dispatch_mode: str = "chat",
+    human_interrupt: bool = False,
+) -> dict:
     """Route one message through mention, discuss/router and guard stages."""
     existing = _existing_result(db, message)
     if existing is not None:
@@ -343,7 +444,7 @@ def route_message(db: Session, channel: Channel, message: Message, dispatch_mode
         db.commit()
         return {"triggered_agent_ids": [], "routing_strategy": "muted", "hop_limit_reached": False, "cancelled_run_ids": []}
     if channel.channel_type == "dm":
-        return _route_dm(db, channel, message)
+        return _route_dm(db, channel, message, human_interrupt=human_interrupt)
     cancelled = _cancel_auto_continuations(db, channel) if message.sender_type == "human" else []
     raw_mentions = parse_mentions(message.content)
     mentions = raw_mentions
@@ -370,13 +471,19 @@ def route_message(db: Session, channel: Channel, message: Message, dispatch_mode
         selected, strategy, candidates, reason = _group_targets(db, channel, message, mentions, dispatch_mode)
     trigger_type = "discuss" if strategy == "discuss" else ("mention" if strategy == "mention" else "router")
     runs = _create_runs(db, channel, message, selected, trigger_type)
+    interrupted = (
+        _interrupt_supervisor_chat(db, channel, runs) if human_interrupt else []
+    )
     decision = _write_decision(db, channel, message, strategy, candidates, [run.agent_id for run in runs], reason)
     db.commit()
+    for item in interrupted:
+        interrupt_agent(item["agent_id"])
     return {
         "triggered_agent_ids": [run.agent_id for run in runs],
         "routing_strategy": strategy,
         "hop_limit_reached": False,
         "cancelled_run_ids": cancelled,
+        "interrupted_runs": interrupted,
         "routing_decision_id": decision.id,
     }
 
@@ -399,7 +506,7 @@ def post_human_message(db: Session, channel: Channel, user: User, payload: Messa
     )
     db.add(message)
     db.flush()
-    result = route_message(db, channel, message, payload.dispatch_mode)
+    result = route_message(db, channel, message, payload.dispatch_mode, human_interrupt=True)
     db.refresh(message)
     return message, result
 

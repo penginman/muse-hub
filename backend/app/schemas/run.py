@@ -24,6 +24,8 @@ class AgentRunOut(BaseModel):
     trigger_type: str
     status: str
     hop_count: int
+    priority: int = 0
+    interrupted_run_id: int | None = None
     error_detail: str | None
     started_at: datetime | None
     finished_at: datetime | None
@@ -45,6 +47,7 @@ class LiveRunItemOut(BaseModel):
     handle: str
     status: str
     queue_position: int = 1
+    priority: int = 0
     current_step: str
     started_at: datetime | None = None
     elapsed_seconds: int = 0

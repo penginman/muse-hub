@@ -213,6 +213,62 @@ def cancel_queued_runs(
     return run_ids
 
 
+def _queued_run(db: Session, channel_id: int, run_id: int) -> AgentRun:
+    """Load one run scoped to its channel; queue ops never cross channels."""
+    get_channel(db, channel_id)
+    run = db.get(AgentRun, run_id)
+    if run is None or run.channel_id != channel_id:
+        raise NotFoundError(f"排队 run {run_id} 不在本频道")
+    return run
+
+
+def queue_position(db: Session, run: AgentRun) -> int:
+    """1-based position among queued runs for this agent in this channel."""
+    if run.status != "queued":
+        return 0
+    ahead = db.scalar(select(func.count()).select_from(AgentRun).where(
+        AgentRun.channel_id == run.channel_id,
+        AgentRun.agent_id == run.agent_id,
+        AgentRun.status == "queued",
+        (AgentRun.priority > run.priority)
+        | ((AgentRun.priority == run.priority) & (AgentRun.id < run.id)),
+    ))
+    return int(ahead or 0) + 1
+
+
+def cancel_queued_run(db: Session, channel_id: int, run_id: int) -> AgentRun:
+    """Cancel one queued run (agent+channel scoped); running work is untouched."""
+    run = _queued_run(db, channel_id, run_id)
+    claimed = db.execute(
+        update(AgentRun)
+        .where(AgentRun.id == run.id, AgentRun.status == "queued")
+        .values(status="cancelled", finished_at=utcnow(), error_detail="queue_cancelled")
+    )
+    if claimed.rowcount == 0:
+        db.rollback()
+        db.refresh(run)
+        raise ConflictError(f"run 当前状态为 {run.status}，只能取消排队中的 run")
+    db.commit()
+    db.refresh(run)
+    return run
+
+
+def prioritize_queued_run(db: Session, channel_id: int, run_id: int) -> AgentRun:
+    """Bump one queued run to the front of its agent's queue."""
+    run = _queued_run(db, channel_id, run_id)
+    if run.status != "queued":
+        raise ConflictError(f"run 当前状态为 {run.status}，只能插队排队中的 run")
+    queued_max = db.scalar(select(func.max(AgentRun.priority)).where(
+        AgentRun.agent_id == run.agent_id,
+        AgentRun.status == "queued",
+        AgentRun.id != run.id,
+    ))
+    run.priority = max(int(queued_max or 0) + 1, run.priority + 1)
+    db.commit()
+    db.refresh(run)
+    return run
+
+
 def set_muted(db: Session, channel_id: int, muted: bool) -> tuple[Channel, list[int]]:
     """Toggle mute and atomically cancel every queued run when muting."""
     channel = get_channel(db, channel_id)

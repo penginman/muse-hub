@@ -19,7 +19,7 @@ class AgentRun(IdMixin, CreatedAtMixin, Base):
             name="ck_agent_runs_trigger_type",
         ),
         CheckConstraint(
-            "status IN ('queued', 'running', 'waiting_approval', 'done', 'failed', 'cancelled')",
+            "status IN ('queued', 'running', 'waiting_approval', 'done', 'failed', 'cancelled', 'interrupted')",
             name="ck_agent_runs_status",
         ),
     )
@@ -39,6 +39,10 @@ class AgentRun(IdMixin, CreatedAtMixin, Base):
     trigger_type: Mapped[str] = mapped_column(String(16), nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="queued", nullable=False)
     hop_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    priority: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    interrupted_run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="SET NULL"), nullable=True
+    )
     error_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

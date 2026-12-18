@@ -79,7 +79,7 @@ def _next_queued_run(db, agent_id: int) -> AgentRun | None:
             AgentRun.status == "queued",
             or_(AgentRun.task_id.is_(None), Task.status == "pending"),
         )
-        .order_by(AgentRun.id.asc())
+        .order_by(AgentRun.priority.desc(), AgentRun.id.asc())
         .limit(1)
     )
     run = db.scalar(statement)
