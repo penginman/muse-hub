@@ -20,7 +20,9 @@ from app.services import media_service
 
 logger = logging.getLogger(__name__)
 
-AVATAR_MARKER_RE = re.compile(r"【\s*(?:设置头像|换头像|更换头像)\s*】")
+AVATAR_MARKER_RE = re.compile(
+    r"【\s*(?:设置头像|换头像|更换头像)\s*】|\[\[\s*hub:set-avatar\s*\]\]", re.I
+)
 
 
 def avatar_dict(agent: Agent) -> dict:

@@ -131,3 +131,14 @@ def test_admin_upload_and_reset(client, admin_headers, agent_factory):
 
 def test_team_rules_document_avatar_marker():
     assert "【设置头像】" in DEFAULT_TEAM_RULES
+
+
+def test_hub_set_avatar_alias_marker(client, admin_headers, agent_factory):
+    me = agent_factory(handle=f"ava-al-{uuid.uuid4().hex[:6]}")
+    channel = _channel_with(client, admin_headers, [me])
+    image = media_service.save_bytes(PNG, "alias.png", "image/png")
+    _message_id, result = _post(
+        me["id"], channel["id"], "[[hub:set-avatar]] 换这个",
+        meta={"attachments": [image]})
+    assert result["agent_avatar_update"]["agent_id"] == me["id"]
+    assert _avatar_url(client, admin_headers, me["id"])
