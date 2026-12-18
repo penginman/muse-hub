@@ -1,6 +1,7 @@
 """Long-running agents must not be falsely reported as failed."""
 
 import asyncio
+import json
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
@@ -144,3 +145,43 @@ def test_external_approval_resolution_unsticks_waiting_human(agent_factory, monk
         assert agent_row.status == "working"
         assert "继续执行" in agent_row.current_step
         assert db.get(AgentRun, run_id).status == "running"
+
+
+def test_background_reply_mention_routes_to_supervisor(agent_factory, monkeypatch):
+    """Regression: a late reply synced after the wait window must still @-route.
+
+    The worker's completion report only appeared as a bubble; because the
+    proactive sync bypassed message routing, the mentioned supervisor was
+    never triggered.
+    """
+    worker = agent_factory(handle=f"bgw-{uuid.uuid4().hex[:6]}", transport="muse_direct")
+    supervisor = agent_factory(handle=f"bgs-{uuid.uuid4().hex[:6]}", transport="muse_direct")
+    run_id, channel_id, _ = _setup_run(
+        worker["id"], error_detail="background_timeout",
+        session_id=f"sess-{uuid.uuid4().hex[:8]}",
+    )
+    with SessionLocal() as db:
+        db.add(ChannelMember(channel_id=channel_id, agent_id=supervisor["id"],
+                             channel_role="supervisor"))
+        db.commit()
+    monkeypatch.setattr(
+        muse_direct_client, "list_chat_events",
+        lambda *_a, **_k: [{"seq": 6, "event_name": "message.assistant"}],
+    )
+    monkeypatch.setattr(
+        muse_direct_client, "rich_message",
+        lambda event: {"text": f"@{supervisor['handle']} 工作完成，请审查合并。",
+                       "choices": [], "files": [], "final": True, "seq": event["seq"]},
+    )
+    changed, ids = proactive._proactive_agent(worker["id"])
+    assert changed is False and len(ids) == 1
+    with SessionLocal() as db:
+        message = db.get(Message, ids[0])
+        assert json.loads(message.mentions_json) == [supervisor["handle"]]
+        routed = db.scalar(select(AgentRun).where(
+            AgentRun.trigger_message_id == message.id,
+            AgentRun.agent_id == supervisor["id"],
+        ))
+        assert routed is not None
+        assert routed.status == "queued" and routed.trigger_type == "mention"
+        assert db.get(AgentRun, run_id).status == "done"
