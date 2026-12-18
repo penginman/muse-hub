@@ -10,7 +10,7 @@ from app.models import Agent, AgentRun, AgentRunStep, Channel, ChannelMember, In
 from app.models.base import utcnow
 from app.realtime.hub import manager
 from app.schemas.bridge import AgentMessageIn, HandshakeIn, HeartbeatIn, TaskCompleteIn, TaskProgressIn
-from app.services import agent_avatar_service, channel_service, context_service, discussion_service, interaction_service, router_service, secret_service, task_service, task_ticket_service
+from app.services import agent_avatar_service, agent_memory_service, channel_service, context_service, discussion_service, interaction_service, router_service, secret_service, task_service, task_ticket_service
 
 HEARTBEAT_INTERVAL_SECONDS = 30
 POLL_TIMEOUT_SECONDS = 25
@@ -167,6 +167,13 @@ async def broadcast_agent_updated(db: Session, agent: Agent) -> None:
 async def broadcast_message_result(db: Session, message: Message, result: dict | None = None) -> None:
     """Broadcast a message, its routed runs and any system notice."""
     await manager.broadcast(message.channel_id, "message.created", context_service.message_to_dict(message))
+    seen_id = (result or {}).get("seen_reaction_message_id")
+    if seen_id:
+        seen_message = db.get(Message, seen_id)
+        if seen_message is not None:
+            await manager.broadcast(
+                message.channel_id, "message.updated",
+                context_service.message_to_dict(seen_message))
     if (result or {}).get("agent_avatar_update") or (message.meta or {}).get("avatar_updated"):
         sender = db.get(Agent, message.sender_id) if message.sender_type == "agent" else None
         if sender is not None:
@@ -220,14 +227,22 @@ def _run_item(db: Session, run: AgentRun) -> dict:
 
 
 def _deliver_runs(db: Session, runs: list[AgentRun]) -> None:
-    """Mark delivered queued runs as running exactly once."""
+    """Mark delivered queued runs as running exactly once, with seen ack."""
+    started = []
     for run in runs:
-        db.execute(
+        claim = db.execute(
             update(AgentRun)
             .where(AgentRun.id == run.id, AgentRun.status == "queued")
             .values(status="running", started_at=utcnow())
         )
+        if claim.rowcount:
+            started.append(run)
     db.commit()
+    for run in started:
+        agent = db.get(Agent, run.agent_id)
+        trigger = db.get(Message, run.trigger_message_id)
+        if agent is not None:
+            agent_memory_service.add_seen_reaction(db, agent, trigger)
 
 
 def _resolved_interactions(db: Session, agent_id: int) -> list[dict]:
@@ -456,16 +471,25 @@ def post_message(
     latest_run = _resolve_active_run(db, agent.id, channel.id, run_id)
     trigger = db.get(Message, latest_run.trigger_message_id) if latest_run is not None else None
     hop_count = (trigger.hop_count + 1) if trigger is not None else 1
+    content = payload.content
+    leading_emojis, body = agent_memory_service.split_leading_emoji(content)
+    if leading_emojis and trigger is not None:
+        # First-line emoji becomes a reaction on the trigger; body posts.
+        agent_memory_service.add_reactions(
+            db, agent, channel.id, trigger.id, leading_emojis)
+        content = body
     message = Message(
         channel_id=channel.id, thread_id=payload.thread_id, sender_type="agent", sender_id=agent.id,
-        sender_name=agent.handle, msg_type="chat", content=payload.content,
-        mentions_json=json.dumps(router_service.parse_mentions(payload.content), ensure_ascii=False),
+        sender_name=agent.handle, msg_type="chat", content=content,
+        mentions_json=json.dumps(router_service.parse_mentions(content), ensure_ascii=False),
         task_id=payload.task_id, hop_count=hop_count,
         meta_json=json.dumps(meta or {}, ensure_ascii=False),
     )
     db.add(message)
     db.flush()
     result = router_service.route_message(db, channel, message, "chat")
+    if leading_emojis and trigger is not None:
+        result["seen_reaction_message_id"] = trigger.id
     avatar = agent_avatar_service.process_message_marker(db, message, agent)
     if avatar is not None:
         result["agent_avatar_update"] = avatar

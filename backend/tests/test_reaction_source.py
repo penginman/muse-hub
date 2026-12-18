@@ -167,5 +167,6 @@ def test_admin_reaction_add_toggle_broadcast_and_legacy(
 
 
 def test_prompt_rules_mention_emoji_ack():
-    assert "只需示意收到时，只回一个贴合语境的表情" in DEFAULT_TEAM_RULES
+    assert "只需示意收到时只回一个贴合语境的表情" in DEFAULT_TEAM_RULES
+    assert "先表情示意已收到、再继续工作" in DEFAULT_TEAM_RULES
     assert "不限定种类" in DEFAULT_TEAM_RULES

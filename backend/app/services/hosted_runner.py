@@ -257,6 +257,7 @@ def _prepare_run(db, run: AgentRun, agent: Agent) -> tuple[Task, str, dict] | No
     _add_step(db, run.id, "context", {"channel_id": run.channel_id, "tier1": len(context["tier1"]),
                                       "tier2": len(context["tier2"]), "tier3": len(context["tier3"])})
     db.commit()
+    agent_memory_service.add_seen_reaction(db, agent, trigger)
     return task, lease_token, context
 
 
@@ -329,6 +330,10 @@ async def process_run(run_id: int, agent_id: int) -> None:
                 return
             task, lease_token, context = prepared
             trigger = db.get(Message, run.trigger_message_id)
+            if trigger is not None:
+                await manager.broadcast(
+                    run.channel_id, "message.updated",
+                    context_service.message_to_dict(trigger))
             discussion = discussion_service.build_turn_block(db, run, trigger)
             if discussion:
                 context = {**context, "discussion_turn": discussion}
