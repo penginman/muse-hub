@@ -37,3 +37,12 @@ def test_install_is_idempotent_and_quiets_httpx():
     access = logging.getLogger("uvicorn.access")
     assert sum(isinstance(x, PollingAccessLogFilter) for x in access.filters) == 1
     assert logging.getLogger("httpx").level == logging.WARNING
+
+
+def test_httpx_level_follows_log_level():
+    install_log_filters("DEBUG")
+    assert logging.getLogger("httpx").level == logging.DEBUG
+    install_log_filters("INFO")
+    assert logging.getLogger("httpx").level == logging.WARNING
+    install_log_filters()
+    assert logging.getLogger("httpx").level == logging.WARNING

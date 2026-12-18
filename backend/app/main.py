@@ -147,7 +147,7 @@ def _register_routers(application: FastAPI) -> None:
 def create_app() -> FastAPI:
     """Build the application with middleware, handlers and routers."""
     logging.basicConfig(level=settings.log_level.upper())
-    install_log_filters()
+    install_log_filters(settings.log_level)
     docs_enabled = settings.environment.lower() != "production"
     application = FastAPI(
         title=settings.app_name,
