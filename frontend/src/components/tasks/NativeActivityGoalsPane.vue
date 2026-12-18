@@ -151,7 +151,7 @@ function statusLabel(status: string): string {
 </script>
 
 <template>
-  <div class="flex-1 overflow-y-auto feishu-scroll p-3 space-y-3 text-xs">
+  <div class="space-y-3">
     <p class="text-[11px] text-[#8A8A93] leading-relaxed">{{ $t('tasks.0239') }}</p>
     <div class="flex items-center gap-2">
       <select v-model="selectedAgentId" class="flex-1 min-w-0 min-h-[40px] px-2 py-1.5 rounded-lg border border-[#EAEAEF] bg-white text-[#111113] text-[16px] sm:text-xs outline-none focus:border-[#18181B]">

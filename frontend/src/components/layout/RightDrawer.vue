@@ -7,6 +7,8 @@ import ChannelMembersPane from '@/components/channels/ChannelMembersPane.vue'
 import ChannelThreadsPane from '@/components/channels/ChannelThreadsPane.vue'
 import ChannelWorkspacePane from '@/components/channels/ChannelWorkspacePane.vue'
 import ChannelSchedulePane from '@/components/tasks/ChannelSchedulePane.vue'
+import ExecutionStatusPane from '@/components/tasks/ExecutionStatusPane.vue'
+import { scheduledJobApi } from '@/api/scheduled-jobs'
 import NativeActivityGoalsPane from '@/components/tasks/NativeActivityGoalsPane.vue'
 import TaskBoardPanel from '@/components/tasks/TaskBoardPanel.vue'
 import type { RightDrawerTab } from '@/types/navigation'
@@ -31,6 +33,7 @@ const emit = defineEmits<{
   (e: 'controlMuseTask', payload: { agentId: number; jobId: string; action: 'pause' | 'resume' | 'run' | 'delete' }): void
   (e: 'clearExpiredMuseTasks', items: Array<{ agentId: number; jobId: string }>): void
   (e: 'previewImage', url: string): void; (e: 'jumpMessage', msgId: number): void
+  (e: 'openVmScreen', agentId?: number): void; (e: 'stopGenerating', agentId?: number): void
 }>()
 
 const rootRef = ref<HTMLElement | null>(null)
@@ -55,10 +58,30 @@ const activeChannel = computed(() => props.channels.find((c) => c.id === props.c
 const mediaCount = computed(() => props.messages.reduce((n, m) => n + (m.meta?.attachments?.length || 0), 0))
 const memoryCount = computed(() => (props.contextBundle?.tier1 || []).filter((i) => i.kind !== 'thread_summary').length)
 const activeTaskCount = computed(() => props.tasks.filter((t) => ['pending', 'running', 'waiting_human'].includes(t.status)).length)
-const scheduleCount = computed(() => {
-  const now = Date.now() / 1000
-  return props.museNativeTasks.filter((m) => m.enabled && (!m.next_run_at_utc || m.next_run_at_utc > now)).length
+const channelMembers = computed(() => {
+  const ids = new Set(activeChannel.value?.members.map((member) => member.agent_id) ?? [])
+  return props.agents.filter((agent) => ids.has(agent.id))
 })
+// The schedules badge counts this channel's in-app scheduled jobs only;
+// native schedules no longer appear in the channel rail.
+const scheduleCount = ref(0)
+let scheduleSeq = 0
+watch(
+  () => props.channelId,
+  async (channelId) => {
+    const seq = ++scheduleSeq
+    scheduleCount.value = 0
+    if (!channelId) return
+    try {
+      const res = await scheduledJobApi.list(channelId)
+      if (seq !== scheduleSeq || props.channelId !== channelId) return
+      scheduleCount.value = (res.items || []).filter((job) => job.enabled).length
+    } catch {
+      if (seq === scheduleSeq) scheduleCount.value = 0
+    }
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -73,15 +96,12 @@ const scheduleCount = computed(() => {
   >
     <div class="sm:hidden flex justify-center pt-2 pb-0.5 shrink-0"><span class="w-9 h-1 rounded-full bg-[#D4D4D8]" /></div>
     <div class="h-[52px] sm:h-[56px] px-3 sm:px-4 border-b border-[#ECECEF] flex items-center justify-between shrink-0 gap-2">
-      <div class="flex items-center gap-1 sm:gap-3 text-[12px] text-[#6E6E77] h-full overflow-x-auto no-scrollbar whitespace-nowrap">
-        <button class="h-full px-1.5 sm:px-0 shrink-0" :class="activeTab === 'threads' ? 'tab-active' : 'hover:text-[#111113]'" @click="emit('changeTab', 'threads')">话题</button>
-        <button class="h-full px-1.5 sm:px-0 shrink-0" :class="activeTab === 'tasks' ? 'tab-active' : 'hover:text-[#111113]'" @click="emit('changeTab', 'tasks')">{{ $t('layout.0038') }}{{ activeTaskCount }})</button>
-        <button class="h-full px-1.5 sm:px-0 shrink-0" :class="activeTab === 'members' ? 'tab-active' : 'hover:text-[#111113]'" @click="emit('changeTab', 'members')">成员</button>
-        <button class="h-full px-1.5 sm:px-0 shrink-0" :class="activeTab === 'native' ? 'tab-active' : 'hover:text-[#111113]'" @click="emit('changeTab', 'native')">{{ $t('layout.0039') }}</button>
-        <button class="h-full px-1.5 sm:px-0 shrink-0" :class="activeTab === 'schedules' ? 'tab-active' : 'hover:text-[#111113]'" @click="emit('changeTab', 'schedules')">{{ $t('layout.0040') }}<template v-if="scheduleCount > 0"> ({{ scheduleCount }})</template></button>
-        <button class="h-full px-1.5 sm:px-0 shrink-0" :class="activeTab === 'files' ? 'tab-active' : 'hover:text-[#111113]'" @click="emit('changeTab', 'files')">{{ $t('chat.0004') }}{{ mediaCount }})</button>
-        <button class="h-full px-1.5 sm:px-0 shrink-0" :class="activeTab === 'ctx' ? 'tab-active' : 'hover:text-[#111113]'" @click="emit('changeTab', 'ctx')">{{ $t('layout.0041') }}{{ memoryCount }})</button>
-        <button class="h-full px-1.5 sm:px-0 shrink-0" :class="activeTab === 'workspace' ? 'tab-active' : 'hover:text-[#111113]'" @click="emit('changeTab', 'workspace')">{{ $t('layout.0076') }}</button>
+      <div class="flex flex-1 items-center text-[12px] text-[#6E6E77] h-full">
+        <button class="relative flex h-full flex-1 items-center justify-center gap-1" :class="activeTab === 'tasks' ? 'tab-active' : 'hover:text-[#111113]'" @click="emit('changeTab', 'tasks')">{{ $t('layout.0109') }}<span v-if="activeTaskCount > 0" class="rounded-full bg-[#E4E4E8] px-1 text-[10px] leading-4 text-[#52525B]">{{ activeTaskCount }}</span></button>
+        <button class="relative flex h-full flex-1 items-center justify-center" :class="activeTab === 'members' ? 'tab-active' : 'hover:text-[#111113]'" @click="emit('changeTab', 'members')">{{ $t('layout.0110') }}</button>
+        <button class="relative flex h-full flex-1 items-center justify-center" :class="activeTab === 'native' ? 'tab-active' : 'hover:text-[#111113]'" @click="emit('changeTab', 'native')">{{ $t('layout.0039') }}</button>
+        <button class="relative flex h-full flex-1 items-center justify-center gap-1" :class="activeTab === 'schedules' ? 'tab-active' : 'hover:text-[#111113]'" @click="emit('changeTab', 'schedules')">{{ $t('layout.0040') }}<span v-if="scheduleCount > 0" class="rounded-full bg-[#E4E4E8] px-1 text-[10px] leading-4 text-[#52525B]">{{ scheduleCount }}</span></button>
+        <button class="relative flex h-full flex-1 items-center justify-center" :class="activeTab === 'workspace' ? 'tab-active' : 'hover:text-[#111113]'" @click="emit('changeTab', 'workspace')">{{ $t('layout.0076') }}</button>
       </div>
       <button type="button" :title="$t('common.3889')" class="w-9 h-9 sm:w-7 sm:h-7 -mr-1 sm:mr-0 rounded-lg pressable text-[#8A8A93] hover:text-[#111113] hover:bg-black/[0.05] shrink-0 flex items-center justify-center" @click="emit('close')" :aria-label="$t('common.3889')"><X class="w-4 h-4" /></button>
     </div>
@@ -109,12 +129,22 @@ const scheduleCount = computed(() => {
       @reassign-task="emit('reassignTask', $event)"
       @task-changed="emit('taskChanged')"
     />
-    <NativeActivityGoalsPane
-      v-else-if="activeTab === 'native'"
-      :agents="agents"
-      :channel-id="channelId"
-      @toast="emit('toast', $event)"
-    />
+    <div v-else-if="activeTab === 'native'" class="flex-1 overflow-y-auto feishu-scroll p-3 space-y-4 text-xs">
+      <ExecutionStatusPane
+        :channel-id="channelId"
+        :agents="channelMembers"
+        :messages="messages"
+        @open-vm-screen="emit('openVmScreen', $event)"
+        @stop-generating="emit('stopGenerating', $event)"
+      />
+      <div class="border-t border-[#ECECEF] pt-3">
+        <NativeActivityGoalsPane
+          :agents="agents"
+          :channel-id="channelId"
+          @toast="emit('toast', $event)"
+        />
+      </div>
+    </div>
     <ChannelSchedulePane
       v-else-if="activeTab === 'schedules'"
       :channel-id="channelId"
@@ -126,9 +156,10 @@ const scheduleCount = computed(() => {
       @refresh-muse-tasks="emit('refreshMuseTasks')"
       @control-muse-task="emit('controlMuseTask', $event)"
       @clear-expired-muse-tasks="emit('clearExpiredMuseTasks', $event)"
+      @count-change="scheduleCount = $event"
     />
     <ChannelFilesPane v-else-if="activeTab === 'files'" :messages="messages" :loading="loading" @preview-image="emit('previewImage', $event)" @jump-message="emit('jumpMessage', $event)" />
-    <ChannelWorkspacePane v-else-if="activeTab === 'workspace'" :channel-id="channelId" />
+    <ChannelWorkspacePane v-else-if="activeTab === 'workspace'" :channel-id="channelId" :messages="messages" @preview-image="emit('previewImage', $event)" @jump-message="emit('jumpMessage', $event)" />
     <ChannelMemoryPane v-else :channel-id="channelId" :context-bundle="contextBundle" :agents="agents" @pin-context="emit('pinContext', $event)" @delete-context="emit('deleteContext', $event)" @refresh-context="emit('refreshContext')" @toast="emit('toast', $event)" />
   </aside>
 </template>

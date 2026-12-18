@@ -15,8 +15,13 @@ const props = defineProps<{
   channels: ChannelOut[]
 }>()
 
+// Batch A removes native schedules from the channel rail; keep the code
+// below for the next batch, which moves it into the agent detail view.
+const SHOW_NATIVE_SCHEDULES = false
+
 const emit = defineEmits<{
   (e: 'toast', payload: { text: string; tone: 'info' | 'success' | 'error' }): void
+  (e: 'countChange', count: number): void
   (e: 'refreshMuseTasks'): void
   (e: 'controlMuseTask', payload: { agentId: number; jobId: string; action: 'pause' | 'resume' | 'run' | 'delete' }): void
   (e: 'clearExpiredMuseTasks', items: Array<{ agentId: number; jobId: string }>): void
@@ -68,8 +73,8 @@ function formatNextRun(mt: MuseNativeTaskOut): string {
 
 <template>
   <div class="flex-1 overflow-y-auto feishu-scroll p-3 space-y-3 text-xs">
-    <ScheduledJobsSection :channel-id="channelId" :agents="agents" :channels="channels" @toast="emit('toast', $event)" />
-    <div class="space-y-2">
+    <ScheduledJobsSection :channel-id="channelId" :agents="agents" :channels="channels" @toast="emit('toast', $event)" @count-change="emit('countChange', $event)" />
+    <div v-if="SHOW_NATIVE_SCHEDULES" class="space-y-2">
       <div class="flex items-center justify-between text-[11px] text-[#52525B] px-0.5">
         <span class="font-semibold text-[#111113]">{{ $t('tasks.0135') }}{{ activeNativeTasks.length }})</span>
         <button class="inline-flex items-center gap-1 min-h-[40px] sm:min-h-0 text-[#52525B] hover:text-[#111113] min-w-0" :disabled="museNativeLoading" @click="emit('refreshMuseTasks')">

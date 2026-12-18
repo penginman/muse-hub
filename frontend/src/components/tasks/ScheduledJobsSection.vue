@@ -9,7 +9,10 @@ import { describeJobSchedule, formatDateTime } from './cronReadable'
 import type { AgentOut, ChannelOut, ScheduledJobOut } from '@/types/muse'
 
 const props = defineProps<{ channelId: number | null; agents: AgentOut[]; channels: ChannelOut[] }>()
-const emit = defineEmits<{ (e: 'toast', payload: { text: string; tone: 'info' | 'success' | 'error' }): void }>()
+const emit = defineEmits<{
+  (e: 'toast', payload: { text: string; tone: 'info' | 'success' | 'error' }): void
+  (e: 'countChange', count: number): void
+}>()
 
 const jobs = ref<ScheduledJobOut[]>([])
 const loading = ref(false)
@@ -157,6 +160,7 @@ function toggleError(id: number) {
 }
 
 watch(() => props.channelId, loadJobs, { immediate: true })
+watch(jobs, (list) => emit('countChange', list.filter((job) => job.enabled).length))
 </script>
 
 <template>
