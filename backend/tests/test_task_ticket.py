@@ -248,6 +248,8 @@ def test_marker_parsing_tolerance_and_rules():
     assert tickets.parse_review_blocks("【任务审查 #7 驳回】不行") == [(7, False, "不行")]
     assert "任务完成 #单号" in DEFAULT_TEAM_RULES
     assert "任务审查 #单号" in DEFAULT_TEAM_RULES
+    assert "任务完成 #单号" in DEFAULT_TEAM_RULES
+    assert "任务审查 #单号" in DEFAULT_TEAM_RULES
 
 
 def _feedback_texts(channel_id):
@@ -337,5 +339,20 @@ def test_bare_complete_review_and_dedupe(client, admin_headers, agent_factory):
     with SessionLocal() as db:
         assert db.get(Task, ticket_id).status == "waiting_human"
     _post_as(boss["id"], channel["id"], f"任务审查 #{ticket_id} 通过\n好")
+def test_plain_text_marker_format(client, admin_headers, agent_factory):
+    boss, worker, channel = _setup(client, admin_headers, agent_factory)
+    _post_as(boss["id"], channel["id"],
+             f"任务单开始\n标题：纯文本单\n负责人：@{worker['handle']}\n"
+             "详情：避开系统标记样式\n任务单结束")
+    with SessionLocal() as db:
+        task = db.scalar(select(Task).where(Task.channel_id == channel["id"]))
+        assert task is not None and task.title == "纯文本单"
+        ticket_id = task.id
+    _post_as(worker["id"], channel["id"],
+             f"任务完成开始 #{ticket_id}\n结果说明\n任务完成结束")
+    with SessionLocal() as db:
+        assert db.get(Task, ticket_id).status == "waiting_human"
+    _post_as(boss["id"], channel["id"],
+             f"任务审查开始 #{ticket_id} 通过\n好\n任务审查结束")
     with SessionLocal() as db:
         assert db.get(Task, ticket_id).status == "done"

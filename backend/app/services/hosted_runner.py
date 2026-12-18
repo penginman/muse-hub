@@ -117,9 +117,9 @@ def _system_prompt(agent: Agent, context: dict) -> str:
         "不要发文字客套；需要实质答复或执行时再正常回复。"
     )
     parts.append(
-        "任务单：主管派活带【任务单】标题：/负责人：@handle/详情：【/任务单】（不要另外 @负责人）；"
-        "成员完成带【任务完成 #单号】结果【/任务完成】并 @主管；"
-        "主管审查带【任务审查 #单号 通过】或【任务审查 #单号 打回】意见【/任务审查】。"
+        "任务单：主管派活单独一行写「任务单开始」，然后标题：/负责人：@handle/详情：，单独一行「任务单结束」（不要另外 @负责人，不要用【】括号标记）；"
+        "成员完成带「任务完成开始 #单号」结果「任务完成结束」并 @主管；"
+        "主管审查带「任务审查开始 #单号 通过」或「任务审查开始 #单号 打回」意见「任务审查结束」。"
     )
     rules = [_clip_text(item.get("content"), 120) for item in (context.get("tier1") or [])[:5]]
     if rules:
@@ -135,7 +135,7 @@ def _build_messages(agent: Agent, task: Task, context: dict, discussion: str = "
     if getattr(task, "id", None) is not None:
         current = (
             f"【任务单 #{task.id}】{task.title}\n要求：{task.instruction}\n\n"
-            f"完成后带【任务完成 #{task.id}】结果说明【/任务完成】并 @主管。"
+            f"完成后单独一行写「任务完成开始 #{task.id}」，结果说明后单独一行「任务完成结束」，并 @主管。"
         )
     else:
         current = str(getattr(task, "instruction", "") or "")

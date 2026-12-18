@@ -115,7 +115,7 @@ def test_synced_task_prompt_is_isolated_from_chat():
     }
     prompt = prompting._build_prompt(agent, task, _trigger("继续"), context)
     assert prompt.startswith("【指派给你的任务单 #42】生成视频")
-    assert "【任务完成 #42】" in prompt
+    assert "任务完成开始 #42" in prompt
     assert "要求：输出 30 秒 mp4" in prompt
     assert "旧任务正文" not in prompt and "【期间队友新消息】" not in prompt
 
