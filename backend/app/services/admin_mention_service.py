@@ -9,6 +9,7 @@ messages with read state for the frontend ``@我的`` entry.
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import NotFoundError
@@ -129,9 +130,15 @@ def mark_all_admin_mentions_read(db: Session, channel_id: int) -> dict:
     ).all())
     marked = 0
     for message in mentions:
-        if message.id not in read_ids:
-            db.add(AdminMentionRead(message_id=message.id, channel_id=channel_id))
-            marked += 1
+        if message.id in read_ids:
+            continue
+        # Concurrent read-all (two tabs) must not 500 on the unique index.
+        result = db.execute(
+            sqlite_insert(AdminMentionRead)
+            .values(message_id=message.id, channel_id=channel_id)
+            .on_conflict_do_nothing(index_elements=["message_id"])
+        )
+        marked += result.rowcount or 0
     if marked:
         db.commit()
     result = list_admin_mentions(db, channel_id)
