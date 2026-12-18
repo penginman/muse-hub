@@ -1,5 +1,6 @@
 """All ORM models; importing this package registers the full schema."""
 
+from app.models.admin_mentions import AdminMentionRead
 from app.models.agents import Agent
 from app.models.base import Base, utcnow
 from app.models.channels import Channel, ChannelMember
@@ -18,6 +19,7 @@ from app.models.threads import AgentSessionBinding, Thread
 from app.models.users import User
 
 __all__ = [
+    "AdminMentionRead",
     "Agent",
     "AgentRun",
     "AgentRunStep",

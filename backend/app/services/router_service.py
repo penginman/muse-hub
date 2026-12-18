@@ -20,6 +20,7 @@ PURE_ACK_RE = re.compile(
     re.I,
 )
 COOLDOWN_SECONDS = 3
+ADMIN_HANDLE = "admin"  # human owner mention: recorded, never routed to an agent
 
 
 def _is_pure_ack(content: str) -> bool:
@@ -447,7 +448,9 @@ def route_message(
         return _route_dm(db, channel, message, human_interrupt=human_interrupt)
     cancelled = _cancel_auto_continuations(db, channel) if message.sender_type == "human" else []
     raw_mentions = parse_mentions(message.content)
-    mentions = raw_mentions
+    # @admin addresses the human owner; it must not wake any agent (not even
+    # an agent that happens to use the handle), alone or beside agent mentions.
+    mentions = [handle for handle in raw_mentions if handle != ADMIN_HANDLE]
     if message.sender_type == "agent" and message.sender_name:
         own_handle = message.sender_name.lower().lstrip("@")
         mentions = [handle for handle in mentions if handle != own_handle]

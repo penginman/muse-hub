@@ -60,3 +60,7 @@ class MessagePage(BaseModel):
 
 class ReactionRequest(BaseModel):
     emoji: str = Field(min_length=1, max_length=32)
+
+
+class MentionReadRequest(BaseModel):
+    message_id: int = Field(gt=0)

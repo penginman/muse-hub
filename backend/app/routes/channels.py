@@ -32,10 +32,10 @@ from app.schemas.channel import (
     ThreadUpdate,
 )
 from app.schemas.common import Data, DeletedOut, Page
-from app.schemas.message import MessageCreate, MessageCreated, MessageOut, MessagePage, MessageRetryRequest, ReactionRequest
+from app.schemas.message import MentionReadRequest, MessageCreate, MessageCreated, MessageOut, MessagePage, MessageRetryRequest, ReactionRequest
 from app.schemas.secret import SecretDispatchCreate
 from app.services import (
-    agent_memory_service, agent_service, bridge_service, channel_service, context_service, export_service, live_status_service,
+    admin_mention_service, agent_memory_service, agent_service, bridge_service, channel_service, context_service, export_service, live_status_service,
     message_service, muse_direct_client, native_ops_service, router_service, secret_service, task_service,
     shared_workspace_service,
 )
@@ -376,6 +376,24 @@ async def retry_message(
         "id": run.id, "agent_id": run.agent_id, "status": "queued", "trigger_message_id": run.trigger_message_id,
     })
     return {"data": {"run_id": run.id, "agent_id": run.agent_id, "status": run.status}}
+
+
+@router.get("/{channel_id}/mentions/me", response_model=Data[dict])
+def list_my_mentions(channel_id: int, db: Session = Depends(get_db)) -> dict:
+    """List @admin mentions in this channel with the unread count."""
+    return {"data": admin_mention_service.list_admin_mentions(db, channel_id)}
+
+
+@router.post("/{channel_id}/mentions/me/read", response_model=Data[dict])
+def mark_my_mention_read(
+    channel_id: int, payload: MentionReadRequest, db: Session = Depends(get_db)
+) -> dict:
+    """Mark one @admin mention as read (idempotent)."""
+    return {
+        "data": admin_mention_service.mark_admin_mention_read(
+            db, channel_id, payload.message_id
+        )
+    }
 
 
 @router.get("/{channel_id}/shared-workspace", response_model=Data[dict])
