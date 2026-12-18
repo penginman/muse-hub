@@ -33,9 +33,16 @@ class PollingAccessLogFilter(logging.Filter):
         return _POLLING_PATH_RE.match(path) is None
 
 
-def install_log_filters() -> None:
-    """Attach the polling filter and quiet httpx request chatter."""
+def install_log_filters(log_level: str = "INFO") -> None:
+    """Attach the polling filter and quiet httpx request chatter.
+
+    httpx stays at WARNING normally; LOG_LEVEL=DEBUG lowers it to DEBUG
+    so outbound request detail is visible while debugging.
+    """
     access_logger = logging.getLogger("uvicorn.access")
     if not any(isinstance(f, PollingAccessLogFilter) for f in access_logger.filters):
         access_logger.addFilter(PollingAccessLogFilter())
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    httpx_level = (
+        logging.DEBUG if str(log_level).upper() == "DEBUG" else logging.WARNING
+    )
+    logging.getLogger("httpx").setLevel(httpx_level)
