@@ -13,6 +13,10 @@ const { loadAgentAvatar, loadHubAvatarUrl, uploadHubAvatar, resetHubAvatar } = v
   resetHubAvatar: vi.fn(),
 }))
 vi.mock('@/composables/useAgentAvatars', () => ({ loadAgentAvatar, loadHubAvatarUrl }))
+vi.mock('@/api/voiceAvatarDiag', () => ({
+  avatarThumbnail: vi.fn(async () => new Blob(['img'])),
+  avatarVideo: vi.fn(async () => new Blob(['vid'])),
+}))
 vi.mock('@/api/agentAvatar', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/api/agentAvatar')>()
   return { ...original, uploadHubAvatar, resetHubAvatar }
@@ -100,5 +104,26 @@ describe('Hub 自定义头像', () => {
     await flushPromises()
     expect(loadHubAvatarUrl).toHaveBeenCalledWith(3, '/api/agents/3/custom-avatar?v=1')
     expect(wrapper.find('[data-testid="agent-custom-avatar-image"]').attributes('src')).toBe('blob:custom-avatar')
+  })
+
+  it('动态头像 video 被 IntersectionObserver 观察（离屏暂停生效）', async () => {
+    const observed: Element[] = []
+    class FakeObserver {
+      observe(el: Element) { observed.push(el) }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('IntersectionObserver', FakeObserver)
+    vi.stubGlobal('URL', { ...URL, createObjectURL: () => 'blob:video', revokeObjectURL: () => {} })
+    loadAgentAvatar.mockResolvedValue({
+      assets: [{ id: 'status.idle', video_path: 'idle.mp4', preview_path: null }],
+    })
+    const wrapper = mount(AgentAvatar, { props: { agentId: 3, name: '星火', customAvatarUrl: null } })
+    await flushPromises()
+    const video = wrapper.find('[data-testid="agent-avatar-video"]')
+    expect(video.exists()).toBe(true)
+    expect(observed).toContain(video.element)
+    wrapper.unmount()
+    vi.unstubAllGlobals()
   })
 })
