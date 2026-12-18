@@ -38,6 +38,11 @@ describe('ChannelWorkspacePane 共享工作区', () => {
     for (const name of ['README.md', 'MEMORY.md', 'STATUS.md', 'decisions.md']) {
       expect(wrapper.text()).toContain(name)
     }
+    expect(wrapper.text()).toContain('记忆文件')
+    expect(wrapper.text()).toContain('主管维护')
+    expect(wrapper.text()).toContain('只读')
+    expect(wrapper.text()).toContain('普通文件')
+    expect(wrapper.text()).toContain('暂无附件或产物')
     expect(wrapper.text()).toContain('已同步')
     expect(wrapper.text()).toContain('最后同步')
     expect(wrapper.text()).toContain('# 频道说明')
@@ -77,6 +82,22 @@ describe('ChannelWorkspacePane 共享工作区', () => {
     await flushPromises()
     expect(sharedWorkspace).toHaveBeenCalledTimes(2)
     expect(wrapper.text()).toContain('README.md')
+    wrapper.unmount()
+  })
+
+  it('普通文件组显示附件，与记忆文件分组区分', async () => {
+    sharedWorkspace.mockResolvedValue(payload({ status: 'ok', last_synced_at: null, error: null }))
+    const messages = [{
+      id: 42, channel_id: 7, thread_id: null, sender_type: 'agent', sender_id: 1,
+      sender_name: '星火', msg_type: 'chat', content: '产物', mentions: [], task_id: null,
+      hop_count: 0, created_at: '2026-12-18T02:00:00Z',
+      meta: { attachments: [{ file_id: 'f1', filename: 'report.pdf', kind: 'file', url: '/api/media/f1', size: 2048 }] },
+    }] as never[]
+    const wrapper = mount(ChannelWorkspacePane, { props: { channelId: 7, messages } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('report.pdf')
+    expect(wrapper.text()).toContain('星火')
+    expect(wrapper.text()).not.toContain('暂无附件或产物')
     wrapper.unmount()
   })
 })

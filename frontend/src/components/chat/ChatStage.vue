@@ -25,6 +25,7 @@ const emit = defineEmits<{
   (e: 'loadOlder'): void
   (e: 'toggleMute'): void
   (e: 'toggleDrawer'): void
+  (e: 'openActivity'): void
   (e: 'toggleMobileNav'): void
   (e: 'backToList'): void
   (e: 'openAddMember'): void
@@ -63,7 +64,6 @@ const channelMembers = computed(() => {
   return props.agents.filter((a) => ids.has(a.id))
 })
 const onlineMemberCount = computed(() => channelMembers.value.filter((a) => !['offline', 'pending_handshake', 'auth_expired'].includes(a.status)).length)
-const thinkingMembers = computed(() => channelMembers.value.filter((a) => a.status === 'working' || a.status === 'thinking'))
 
 const searchMatches = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
@@ -184,7 +184,7 @@ async function onFileDrop(evt: DragEvent) {
       @preview-image="lightboxUrl = $event"
       @preview-video="videoPreview = $event; lightboxUrl = null"
     />
-    <LiveProgressBar :channel-id="channel?.id ?? null" :thinking-members="thinkingMembers" :messages="messages" @open-vm-screen="emit('openVmScreen', $event)" @stop-generating="emit('stopGenerating', $event)" />
+    <LiveProgressBar :channel-id="channel?.id ?? null" :members="channelMembers" :messages="messages" @open-activity="emit('openActivity')" />
 
     <ChatComposer
       ref="composerRef"

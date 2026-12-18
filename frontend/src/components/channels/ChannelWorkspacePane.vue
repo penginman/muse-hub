@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { AlertTriangle, CheckCircle2, FileText, Loader2, RefreshCw } from 'lucide-vue-next'
+import { AlertTriangle, Brain, CheckCircle2, Download, FileText, Image as ImageIcon, Loader2, LocateFixed, Lock, Paperclip, RefreshCw } from 'lucide-vue-next'
 import { channelApi } from '@/api/channels'
-import { ApiError } from '@/api/client'
+import { ApiError, getStoredToken } from '@/api/client'
 import { t as i18nText } from '@/i18n'
-import type { SharedWorkspaceOut } from '@/types/muse'
+import type { MessageAttachment, MessageOut, SharedWorkspaceFile, SharedWorkspaceOut } from '@/types/muse'
 import { parseUtcIso } from '@/utils/chatTime'
 
-const props = defineProps<{ channelId: number | null }>()
+const props = defineProps<{ channelId: number | null; messages?: MessageOut[] }>()
+const emit = defineEmits<{
+  (e: 'previewImage', url: string): void
+  (e: 'jumpMessage', msgId: number): void
+}>()
 
 const loading = ref(false)
 const loadError = ref('')
@@ -15,9 +19,28 @@ const workspace = ref<SharedWorkspaceOut | null>(null)
 const selectedName = ref('')
 let loadSeq = 0
 
+const MEMORY_FILE_NAMES = ['README.md', 'MEMORY.md', 'STATUS.md', 'decisions.md']
 const files = computed(() => workspace.value?.files ?? [])
+const memoryFiles = computed(() =>
+  MEMORY_FILE_NAMES
+    .map((name) => files.value.find((file) => file.name === name))
+    .filter((file): file is SharedWorkspaceFile => Boolean(file)),
+)
+const ordinaryApiFiles = computed(() => files.value.filter((file) => !MEMORY_FILE_NAMES.includes(file.name)))
+interface AttachmentItem { att: MessageAttachment; msgId: number; sender: string; createdAt: string }
+const attachments = computed<AttachmentItem[]>(() => {
+  const out: AttachmentItem[] = []
+  const messages = props.messages ?? []
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    for (const att of messages[i].meta?.attachments || []) {
+      out.push({ att, msgId: messages[i].id, sender: messages[i].sender_name, createdAt: messages[i].created_at })
+    }
+  }
+  return out
+})
 const sync = computed(() => workspace.value?.sync ?? null)
-const selectedFile = computed(() => files.value.find((file) => file.name === selectedName.value) ?? files.value[0] ?? null)
+const selectedFile = computed(() => files.value.find((file) => file.name === selectedName.value) ?? memoryFiles.value[0] ?? files.value[0] ?? null)
+const selectedIsMemoryFile = computed(() => Boolean(selectedFile.value && MEMORY_FILE_NAMES.includes(selectedFile.value.name)))
 
 const syncStatusKey = computed(() => (sync.value?.status || '').trim().toLowerCase())
 const syncFailed = computed(() =>
@@ -52,13 +75,27 @@ async function loadWorkspace() {
     const payload = await channelApi.sharedWorkspace(channelId)
     if (seq !== loadSeq || props.channelId !== channelId) return
     workspace.value = payload
-    selectedName.value = payload.files[0]?.name ?? ''
+    selectedName.value = MEMORY_FILE_NAMES.find((name) => payload.files.some((file) => file.name === name)) ?? payload.files[0]?.name ?? ''
   } catch (err) {
     if (seq !== loadSeq || props.channelId !== channelId) return
     loadError.value = err instanceof ApiError ? err.message : i18nText('layout.0084')
   } finally {
     if (seq === loadSeq) loading.value = false
   }
+}
+
+function mediaSrc(att: MessageAttachment): string {
+  const token = getStoredToken()
+  if (!token) return att.url
+  if (!att.url.startsWith('/api/media/') && !att.url.startsWith('/api/agents/')) return att.url
+  return `${att.url}${att.url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
+}
+
+function formatSize(bytes?: number): string {
+  if (!bytes) return ''
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 watch(() => props.channelId, () => { void loadWorkspace() }, { immediate: true })
@@ -141,10 +178,44 @@ watch(() => props.channelId, () => { void loadWorkspace() }, { immediate: true }
         </div>
       </div>
 
-      <div class="overflow-hidden rounded-xl border border-[#EAEAEF] bg-white">
-        <div v-if="!files.length" class="p-4 text-center text-[#8A8A93]">{{ $t('layout.0085') }}</div>
+      <section class="overflow-hidden rounded-xl border border-[#E7C873] bg-[#FFFBEB] dark:border-[#92400E]/50 dark:bg-[#92400E]/10">
+        <div class="flex items-center gap-1.5 border-b border-[#E7C873]/60 px-3 py-2 dark:border-[#92400E]/40">
+          <Brain class="h-4 w-4 shrink-0 text-[#92400E] dark:text-[#FCD34D]" />
+          <span class="font-semibold text-[#111113]">{{ $t('layout.0091') }}</span>
+          <span class="rounded-full bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-medium text-[#92400E] dark:bg-[#92400E]/30 dark:text-[#FCD34D]">{{ $t('layout.0092') }}</span>
+          <span class="ml-auto inline-flex items-center gap-0.5 text-[10px] text-[#92400E] dark:text-[#FCD34D]">
+            <Lock class="h-3 w-3" />{{ $t('layout.0093') }}
+          </span>
+        </div>
+        <div v-if="!memoryFiles.length" class="p-4 text-center text-[#8A8A93]">{{ $t('layout.0085') }}</div>
         <button
-          v-for="file in files"
+          v-for="file in memoryFiles"
+          :key="file.name"
+          type="button"
+          class="flex w-full items-center gap-2 px-3 py-2.5 text-left"
+          :class="selectedFile?.name === file.name ? 'bg-[#FEF3C7] dark:bg-[#92400E]/25' : 'hover:bg-[#FEF3C7]/60 dark:hover:bg-[#92400E]/15'"
+          @click="selectedName = file.name"
+        >
+          <Brain class="h-4 w-4 shrink-0 text-[#92400E] dark:text-[#FCD34D]" />
+          <span class="min-w-0 flex-1">
+            <span class="block truncate font-medium text-[#111113]">{{ file.name }}</span>
+            <span v-if="file.updated_at" class="block truncate text-[10px] text-[#8A8A93]">
+              {{ $t('layout.0087', { 0: formatTimestamp(file.updated_at) }) }}
+            </span>
+          </span>
+          <Lock class="h-3.5 w-3.5 shrink-0 text-[#92400E] dark:text-[#FCD34D]" />
+        </button>
+      </section>
+
+      <section class="overflow-hidden rounded-xl border border-[#EAEAEF] bg-white">
+        <div class="flex items-center gap-1.5 border-b border-[#EAEAEF] px-3 py-2">
+          <Paperclip class="h-4 w-4 shrink-0 text-[#52525B]" />
+          <span class="font-semibold text-[#111113]">{{ $t('layout.0094') }}</span>
+          <span class="text-[10px] text-[#8A8A93]">{{ ordinaryApiFiles.length + attachments.length }}</span>
+        </div>
+        <div v-if="!ordinaryApiFiles.length && !attachments.length" class="p-4 text-center text-[#8A8A93]">{{ $t('layout.0095') }}</div>
+        <button
+          v-for="file in ordinaryApiFiles"
           :key="file.name"
           type="button"
           class="flex w-full items-center gap-2 px-3 py-2.5 text-left"
@@ -159,12 +230,62 @@ watch(() => props.channelId, () => { void loadWorkspace() }, { immediate: true }
             </span>
           </span>
         </button>
-      </div>
+        <div
+          v-for="(item, idx) in attachments"
+          :key="`${item.msgId}-${item.att.file_id}-${idx}`"
+          class="flex items-center gap-2 px-3 py-2.5"
+        >
+          <ImageIcon v-if="item.att.kind === 'image'" class="h-4 w-4 shrink-0 text-[#52525B]" />
+          <FileText v-else class="h-4 w-4 shrink-0 text-[#52525B]" />
+          <span class="min-w-0 flex-1">
+            <span class="block truncate font-medium text-[#111113]" :title="item.att.filename">{{ item.att.filename }}</span>
+            <span class="block truncate text-[10px] text-[#8A8A93]">
+              {{ item.sender }} · {{ formatTimestamp(item.createdAt) }}<template v-if="item.att.size"> · {{ formatSize(item.att.size) }}</template>
+            </span>
+          </span>
+          <button
+            v-if="item.att.kind === 'image'"
+            type="button"
+            class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[#52525B] hover:bg-[#F4F4F5] hover:text-[#111113] sm:h-7 sm:w-7"
+            :title="item.att.filename"
+            :aria-label="item.att.filename"
+            @click="emit('previewImage', mediaSrc(item.att))"
+          >
+            <ImageIcon class="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[#52525B] hover:bg-[#F4F4F5] hover:text-[#111113] sm:h-7 sm:w-7"
+            :title="$t('common.0851')"
+            :aria-label="$t('common.0851')"
+            @click="emit('jumpMessage', item.msgId)"
+          >
+            <LocateFixed class="h-3.5 w-3.5" />
+          </button>
+          <a
+            :href="mediaSrc(item.att)"
+            :download="item.att.filename"
+            target="_blank"
+            rel="noopener"
+            class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[#52525B] hover:bg-[#F4F4F5] hover:text-[#111113] sm:h-7 sm:w-7"
+            :title="$t('common.0889')"
+            :aria-label="$t('common.0889')"
+          >
+            <Download class="h-3.5 w-3.5" />
+          </a>
+        </div>
+      </section>
 
       <div class="rounded-xl border border-[#EAEAEF] bg-white p-3">
         <template v-if="selectedFile">
           <div class="mb-2 flex items-center justify-between gap-2">
-            <span class="truncate font-semibold text-[#111113]">{{ selectedFile.name }}</span>
+            <span class="flex min-w-0 items-center gap-1.5">
+              <Brain v-if="selectedIsMemoryFile" class="h-4 w-4 shrink-0 text-[#92400E] dark:text-[#FCD34D]" />
+              <span class="truncate font-semibold text-[#111113]">{{ selectedFile.name }}</span>
+              <span v-if="selectedIsMemoryFile" class="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-medium text-[#92400E] dark:bg-[#92400E]/30 dark:text-[#FCD34D]">
+                <Lock class="h-3 w-3" />{{ $t('layout.0092') }} · {{ $t('layout.0093') }}
+              </span>
+            </span>
             <span v-if="selectedFile.updated_at" class="shrink-0 text-[10px] text-[#8A8A93]">
               {{ $t('layout.0087', { 0: formatTimestamp(selectedFile.updated_at) }) }}
             </span>
