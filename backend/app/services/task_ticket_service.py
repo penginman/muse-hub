@@ -44,17 +44,23 @@ from app.services import shared_workspace_service, task_service
 
 logger = logging.getLogger(__name__)
 
+# Two marker styles: bracketed (original) and plain-text lines. The plain
+# style avoids system-marker-looking text that appears to be stripped
+# before replies reach Hub (live evidence 2026-12-18).
 _CREATE_RE = re.compile(
-    r"【任务单】(.*?)(?:【/任务单】|【任务单结束】|(?=【任务(?:单|完成|审查))|$)",
+    r"(?:【任务单】|任务单开始\s*\n)(.*?)"
+    r"(?:【/任务单】|【任务单结束】|任务单结束|(?=【任务(?:单|完成|审查))|(?=任务(?:单|完成|审查)开始)|$)",
     re.DOTALL,
 )
 _COMPLETE_RE = re.compile(
-    r"【任务完成\s*#?\s*(\d+)\s*】(.*?)(?:【/任务完成】|(?=【任务(?:单|完成|审查))|$)",
+    r"(?:【任务完成\s*#?\s*(\d+)\s*】|任务完成开始\s*#?\s*(\d+)\s*\n)(.*?)"
+    r"(?:【/任务完成】|任务完成结束|(?=【任务(?:单|完成|审查))|(?=任务(?:单|完成|审查)开始)|$)",
     re.DOTALL,
 )
 _REVIEW_RE = re.compile(
-    r"【任务审查\s*#?\s*(\d+)\s*(通过|批准|打回|驳回|approve|reject)\s*】"
-    r"(.*?)(?:【/任务审查】|(?=【任务(?:单|完成|审查))|$)",
+    r"(?:【任务审查\s*#?\s*(\d+)\s*(通过|批准|打回|驳回|approve|reject)\s*】"
+    r"|任务审查开始\s*#?\s*(\d+)\s*(通过|批准|打回|驳回|approve|reject)\s*\n)"
+    r"(.*?)(?:【/任务审查】|任务审查结束|(?=【任务(?:单|完成|审查))|(?=任务(?:单|完成|审查)开始)|$)",
     re.DOTALL | re.IGNORECASE,
 )
 _APPROVE_WORDS = {"通过", "批准", "approve"}
@@ -335,14 +341,18 @@ def _is_ticket_supervisor(db: Session, channel: Channel, agent: Agent) -> bool:
 
 def parse_complete_blocks(content: str) -> list[tuple[int, str]]:
     return [
-        (int(m.group(1)), m.group(2).strip())
+        (int(m.group(1) or m.group(2)), m.group(3).strip())
         for m in _COMPLETE_RE.finditer(content or "")
     ]
 
 
 def parse_review_blocks(content: str) -> list[tuple[int, bool, str]]:
     return [
-        (int(m.group(1)), m.group(2).lower() in _APPROVE_WORDS, m.group(3).strip())
+        (
+            int(m.group(1) or m.group(3)),
+            (m.group(2) or m.group(4)).lower() in _APPROVE_WORDS,
+            m.group(5).strip(),
+        )
         for m in _REVIEW_RE.finditer(content or "")
     ]
 
@@ -502,7 +512,8 @@ def _create_block_problems(content: str) -> list[str]:
 def _bare_blocks(content: str):
     """Bare fallbacks, only when the bracket marker is absent."""
     return (
-        parse_bare_create_blocks(content) if "【任务单】" not in content else [],
+        parse_bare_create_blocks(content)
+        if "【任务单】" not in content and "任务单开始" not in content else [],
         parse_bare_complete_blocks(content) if "【任务完成" not in content else [],
         parse_bare_review_blocks(content) if "【任务审查" not in content else [],
     )
@@ -525,14 +536,21 @@ def process_message_markers(
         return outcome
     bare_blocks, bare_complete, bare_review = _bare_blocks(message.content)
     if "【任务" not in message.content and not (
-            bare_blocks or bare_complete or bare_review):
+            bare_blocks or bare_complete or bare_review) \
+            and "任务单开始" not in message.content \
+            and "任务完成开始" not in message.content \
+            and "任务审查开始" not in message.content:
         return outcome
     channel_id = channel.id
     try:
         supervisor = shared_workspace_service.supervisor_agent(db, channel)
         is_supervisor = _is_ticket_supervisor(db, channel, agent)
-        wants_create = "【任务单】" in message.content or bool(bare_blocks)
-        wants_review = "【任务审查" in message.content or bool(bare_review)
+        wants_create = (
+            "【任务单】" in message.content or "任务单开始" in message.content
+            or bool(bare_blocks))
+        wants_review = (
+            "【任务审查" in message.content or "任务审查开始" in message.content
+            or bool(bare_review))
         if (wants_create or wants_review) and not is_supervisor:
             who = f"@{supervisor.handle}" if supervisor else "（未设置）"
             _feedback(
@@ -560,7 +578,8 @@ def process_message_markers(
             for ticket_id, approved, note in review_blocks:
                 _review_ticket(db, channel, message, agent, ticket_id,
                                approved, note, outcome)
-        if "【任务完成" in message.content and not parse_complete_blocks(message.content):
+        if ("【任务完成" in message.content or "任务完成开始" in message.content) \
+                and not parse_complete_blocks(message.content):
             _feedback(
                 db, channel_id,
                 "⚠️ 任务完成标记未生效：格式不对，正确写法 "

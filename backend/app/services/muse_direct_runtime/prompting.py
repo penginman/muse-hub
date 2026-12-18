@@ -326,7 +326,7 @@ def _task_prompt(task) -> str:
     """Render an explicitly assigned task without mixing in chat history."""
     prompt = (
         f"【指派给你的任务单 #{task.id}】{task.title}\n要求：{task.instruction}\n\n"
-        f"完成后在回复里带【任务完成 #{task.id}】结果说明【/任务完成】并 @主管，"
+        f"完成后在回复里单独一行写「任务完成开始 #{task.id}」，结果说明后单独一行「任务完成结束」，并 @主管，"
         "结果会写回任务单等待审查。"
     )
     checkpoint = _checkpoint_text(task)

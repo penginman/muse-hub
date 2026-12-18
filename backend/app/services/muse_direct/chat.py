@@ -1,6 +1,7 @@
 """Chat streaming, rich replies and progress translation for Meta Muse."""
 
 import json
+import logging
 import os
 import queue
 import re
@@ -18,6 +19,23 @@ _MEDIA_FOLLOWUP_RE = re.compile(
     r"(?:media-generation-[\w.-]+|your_files/[\w./-]+)\.(?:mp4|webm|mov|png|jpg|jpeg|webp|gif|pdf)"
 )
 _MEDIA_EVENT_KEYS = ("media", "video", "image", "presentation", "generate")
+
+logger = logging.getLogger("muse.marker_diag")
+_TICKET_MARKER_HINTS = ("【任务单】", "【任务完成", "【任务审查", "任务单开始", "任务完成开始", "任务审查开始")
+
+
+def _log_marker_diagnostic(event: dict, converted_text: str) -> None:
+    """Log whether ticket markers survive muse-cli bridge conversion."""
+    try:
+        raw = json.dumps(event, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        raw = str(event)
+    raw_has = any(hint in raw for hint in _TICKET_MARKER_HINTS)
+    converted_has = any(hint in (converted_text or "") for hint in _TICKET_MARKER_HINTS)
+    if raw_has or converted_has:
+        logger.info(
+            "ticket marker diagnostic: raw_event_has_marker=%s converted_has_marker=%s",
+            raw_has, converted_has)
 
 
 def _node_id() -> str:
@@ -148,11 +166,14 @@ def _event_to_rich(event: dict) -> dict | None:
     except ImportError:
         payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
         text = _clean_muse_text(str(payload.get("display_text") or payload.get("content") or ""))
+        _log_marker_diagnostic(event, text)
         native = str(payload.get("message_id") or "")
         return {"text": text, "native_message_id": native, "choices": [], "files": [], "seq": int(event.get("seq") or 0)} if text else None
     row = to_message(event)
     if not row:
+        _log_marker_diagnostic(event, "")
         return None
+    _log_marker_diagnostic(event, str(row.get("text") or ""))
     return {
         "text": _clean_muse_text(str(row.get("text") or "")),
         "native_message_id": str(row.get("id") or "").strip(),
