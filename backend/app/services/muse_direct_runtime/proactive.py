@@ -62,7 +62,8 @@ def _route_synced_message(db, channel: Channel, message: Message, agent=None) ->
         if agent is not None:
             outcome = task_ticket_service.process_message_markers(
                 db, channel, message, agent)
-            return outcome["card_message_ids"]
+            return [*outcome["card_message_ids"],
+                    *outcome.get("feedback_message_ids", [])]
     return []
 
 

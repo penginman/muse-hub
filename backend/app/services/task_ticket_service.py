@@ -285,12 +285,20 @@ def _complete_ticket(
 ) -> None:
     task = db.get(Task, ticket_id)
     if task is None or task.channel_id != channel.id:
+        _feedback(db, channel.id,
+                  f"⚠️ 任务完成标记未生效：任务单 #{ticket_id} 不存在。", outcome)
         return
     if task.assignee_agent_id != agent.id:
-        logger.warning("ticket #%s completion by non-assignee @%s ignored",
-                       ticket_id, agent.handle)
+        _feedback(
+            db, channel.id,
+            f"⚠️ 任务完成标记未生效：#{ticket_id} 的负责人不是 @{agent.handle}。",
+            outcome)
         return
     if task.status not in ("pending", "running"):
+        _feedback(
+            db, channel.id,
+            f"⚠️ 任务完成标记未生效：#{ticket_id} 当前状态 {task.status}，"
+            "不在可完成状态。", outcome)
         return
     cleaned = task_service.apply_result_guardrails(db, task, result or "（无结果说明）")
     claimed = db.execute(
@@ -343,6 +351,8 @@ def _review_ticket(
 ) -> None:
     task = db.get(Task, ticket_id)
     if task is None or task.channel_id != channel.id:
+        _feedback(db, channel.id,
+                  f"⚠️ 任务审查标记未生效：任务单 #{ticket_id} 不存在。", outcome)
         return
     if task.status == "waiting_human":
         reviewed, runs, _woken = task_service.review_task(
@@ -363,48 +373,130 @@ def _review_ticket(
         outcome["updated"].append(
             ticket_to_dict(db, get_ticket(db, channel.id, task.id))
         )
+        return
+    _feedback(
+        db, channel.id,
+        f"⚠️ 任务审查标记未生效：#{ticket_id} 当前状态 {task.status}，"
+        "不在可审查状态。", outcome)
+
+
+def _feedback(db: Session, channel_id: int, text: str, outcome: dict) -> None:
+    """Post a visible system notice so marker failures are never silent."""
+    notice = Message(
+        channel_id=channel_id, sender_type="system", sender_id=None,
+        sender_name="system", msg_type="system", content=text,
+        mentions_json="[]", hop_count=0,
+        meta_json=json.dumps({"ticket_marker_feedback": True}, ensure_ascii=False),
+    )
+    db.add(notice)
+    db.commit()
+    outcome.setdefault("feedback_message_ids", []).append(notice.id)
+    outcome.setdefault("errors", []).append(text)
+
+
+def _create_block_problems(content: str) -> list[str]:
+    """Explain why each create block failed to parse (empty when all parse)."""
+    problems = []
+    for match in _CREATE_RE.finditer(content or ""):
+        if _parse_create_block(match.group(1)) is not None:
+            continue
+        body = match.group(1)
+        missing = []
+        if not re.search(r"标题\s*[:：]\s*\S", body):
+            missing.append("标题")
+        if not re.search(r"(?:负责人|指派给|assignee)\s*[:：]\s*@?\S", body, re.I):
+            missing.append("负责人")
+        if not re.search(r"(?:详情|要求|说明)\s*[:：]", body):
+            missing.append("详情")
+        problems.append(
+            "格式不对，缺少" + "、".join(missing) if missing else "格式不对")
+    return problems
 
 
 def process_message_markers(
     db: Session, channel: Channel, message: Message, agent: Agent
 ) -> dict:
-    """Apply ticket markers in one agent message; never raise into chat."""
-    outcome: dict = {"created": [], "updated": [], "card_message_ids": [], "run_ids": []}
+    """Apply ticket markers in one agent message; never raise into chat.
+
+    Failures post a visible system notice in the channel (format error,
+    unknown assignee, not supervisor, unexpected exception) instead of
+    failing silently; success publishes the task card as before.
+    """
+    outcome: dict = {
+        "created": [], "updated": [], "card_message_ids": [], "run_ids": [],
+        "feedback_message_ids": [], "errors": [],
+    }
     if channel.channel_type != "group" or not message.content:
         return outcome
     if "【任务" not in message.content:
         return outcome
+    channel_id = channel.id
     try:
         supervisor = shared_workspace_service.supervisor_agent(db, channel)
         is_supervisor = supervisor is not None and supervisor.id == agent.id
-        if is_supervisor:
+        wants_create = "【任务单】" in message.content
+        wants_review = "【任务审查" in message.content
+        if (wants_create or wants_review) and not is_supervisor:
+            who = f"@{supervisor.handle}" if supervisor else "（未设置）"
+            _feedback(
+                db, channel_id,
+                f"⚠️ 任务单标记未生效：只有频道主管 {who} 能建单/审查，"
+                f"@{agent.handle} 的标记已忽略。",
+                outcome)
+        if is_supervisor and wants_create:
+            for problem in _create_block_problems(message.content):
+                _feedback(
+                    db, channel_id,
+                    f"⚠️ 任务单未创建：{problem}。正确格式：【任务单】标题：…"
+                    "负责人：@handle 详情：…【/任务单】",
+                    outcome)
             for block in parse_create_blocks(message.content):
-                assignee = db.scalar(select(Agent).where(
-                    Agent.handle == block["handle"]
-                ))
-                if assignee is None:
-                    continue
-                task, card, run, created = create_ticket(
-                    db, channel, title=block["title"], detail=block["detail"],
-                    assignee=assignee, created_by=f"agent:{agent.handle}",
-                    source_message_id=message.id, sender_type="agent",
-                    sender_id=agent.id, sender_name=agent.handle,
-                )
-                if created:
-                    outcome["created"].append(ticket_to_dict(db, task))
-                    outcome["card_message_ids"].append(card.id)
-                    outcome["run_ids"].append(run.id)
-                    _cancel_duplicate_mentions(db, message.id, {assignee.id})
+                _create_from_block(db, channel, message, agent, block, outcome)
+        if is_supervisor and wants_review:
             for ticket_id, approved, note in parse_review_blocks(message.content):
                 _review_ticket(db, channel, message, agent, ticket_id,
                                approved, note, outcome)
         for ticket_id, result in parse_complete_blocks(message.content):
             _complete_ticket(db, channel, message, agent, ticket_id, result, outcome)
-    except Exception:  # noqa: BLE001 - marker failure must not swallow the message
+    except Exception as exc:  # noqa: BLE001 - marker failure must not swallow chat
         db.rollback()
         logger.exception("task ticket marker processing failed msg=%s", message.id)
+        try:
+            _feedback(
+                db, channel_id,
+                f"⚠️ 任务单标记处理失败：{type(exc).__name__}: {exc}",
+                outcome)
+        except Exception:  # noqa: BLE001 - feedback is best-effort
+            db.rollback()
+            logger.exception("ticket marker feedback failed ch=%s", channel_id)
     return outcome
 
+
+def _create_from_block(db, channel, message, agent, block, outcome) -> None:
+    """Create one ticket from a parsed block, with visible failure feedback."""
+    assignee = db.scalar(select(Agent).where(Agent.handle == block["handle"]))
+    if assignee is None:
+        _feedback(
+            db, channel.id,
+            f"⚠️ 任务单未创建：负责人 @{block['handle']} 不存在。",
+            outcome)
+        return
+    try:
+        task, card, run, created = create_ticket(
+            db, channel, title=block["title"], detail=block["detail"],
+            assignee=assignee, created_by=f"agent:{agent.handle}",
+            source_message_id=message.id, sender_type="agent",
+            sender_id=agent.id, sender_name=agent.handle,
+        )
+    except ConflictError as exc:
+        db.rollback()
+        _feedback(db, channel.id, f"⚠️ 任务单未创建：{exc.detail}", outcome)
+        return
+    if created:
+        outcome["created"].append(ticket_to_dict(db, task))
+        outcome["card_message_ids"].append(card.id)
+        outcome["run_ids"].append(run.id)
+        _cancel_duplicate_mentions(db, message.id, {assignee.id})
 
 def cancel_ticket(
     db: Session, channel_id: int, ticket_id: int, note: str = "",

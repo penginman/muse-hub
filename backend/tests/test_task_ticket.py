@@ -248,3 +248,41 @@ def test_marker_parsing_tolerance_and_rules():
     assert tickets.parse_review_blocks("【任务审查 #7 驳回】不行") == [(7, False, "不行")]
     assert "【任务单】" in DEFAULT_TEAM_RULES
     assert "【任务完成 #单号】" in DEFAULT_TEAM_RULES
+
+
+def _feedback_texts(channel_id):
+    with SessionLocal() as db:
+        return [
+            m.content for m in db.scalars(
+                select(Message).where(
+                    Message.channel_id == channel_id,
+                    Message.sender_type == "system",
+                ).order_by(Message.id)
+            ).all()
+            if (m.meta or {}).get("ticket_marker_feedback")
+        ]
+
+
+def test_marker_failures_are_visible_in_channel(
+    client, admin_headers, agent_factory
+):
+    boss, worker, channel = _setup(client, admin_headers, agent_factory)
+    # Format error: missing assignee/detail labels.
+    _post_as(boss["id"], channel["id"], "【任务单】\n标题：只有标题\n【/任务单】")
+    # Unknown assignee.
+    _post_as(boss["id"], channel["id"],
+             "【任务单】\n标题：找人\n负责人：@nobody-here\n详情：做事\n【/任务单】")
+    # Non-supervisor trying to create.
+    _post_as(worker["id"], channel["id"],
+             f"【任务单】\n标题：越权\n负责人：@{worker['handle']}\n详情：做事\n【/任务单】")
+    # Completion for a nonexistent ticket.
+    _post_as(worker["id"], channel["id"], "【任务完成 #999999】\n结果\n【/任务完成】")
+    texts = _feedback_texts(channel["id"])
+    assert len(texts) == 4, texts
+    assert "缺少负责人、详情" in texts[0]
+    assert "@nobody-here 不存在" in texts[1]
+    assert "只有频道主管" in texts[2]
+    assert "#999999 不存在" in texts[3]
+    with SessionLocal() as db:
+        assert db.scalar(select(Task).where(
+            Task.channel_id == channel["id"])) is None
