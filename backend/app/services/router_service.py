@@ -23,11 +23,23 @@ COOLDOWN_SECONDS = 3
 ADMIN_HANDLE = "admin"  # human owner mention: recorded, never routed to an agent
 
 
+FENCED_CODE_RE = re.compile(r"(?ms)^[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n.*?^[ \t]{0,3}\1[ \t]*$|^[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n.*\Z")
+INLINE_CODE_RE = re.compile(r"(`+)(.+?)\1", re.S)
+ESCAPED_MENTION_RE = re.compile(r"(?<!\\)((?:\\\\)*)\\@")
+
+
+def _mention_scan_text(content: str) -> str:
+    r"""Blank code spans/fences and \@ escapes so discussing a handle never wakes it."""
+    text = FENCED_CODE_RE.sub(lambda m: "\n" * m.group(0).count("\n"), content or "")
+    text = INLINE_CODE_RE.sub(" ", text)
+    return ESCAPED_MENTION_RE.sub(r"\1 ", text)
+
+
 def _is_pure_ack(content: str) -> bool:
     """Detect short courtesy-only agent acknowledgments that should not wake mentioned peers."""
     if "?" in (content or "") or "？" in (content or ""):
         return False
-    stripped = MENTION_RE.sub("", content or "")
+    stripped = MENTION_RE.sub("", _mention_scan_text(content))
     cleaned = re.sub(r"^[\s,，:：。.!！~\-]+|[\s,，:：。.!！~\-]+$", "", stripped)
     return 0 < len(cleaned) <= 18 and bool(PURE_ACK_RE.fullmatch(cleaned))
 MAX_AUTO_TARGETS = 2
@@ -35,9 +47,13 @@ AUTO_CONTINUATION_TRIGGER_TYPES = ("mention", "router", "discuss")
 
 
 def parse_mentions(content: str) -> list[str]:
-    """Extract unique lowercase @handles, keeping the special @all token."""
+    r"""Extract unique lowercase @handles, keeping the special @all token.
+
+    Handles inside code fences/spans and \@-escaped handles are discussion,
+    not mentions, and never route or record.
+    """
     handles: list[str] = []
-    for raw in MENTION_RE.findall(content or ""):
+    for raw in MENTION_RE.findall(_mention_scan_text(content)):
         handle = raw.lower()
         if handle not in handles:
             handles.append(handle)
