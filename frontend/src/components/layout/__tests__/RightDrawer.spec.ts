@@ -56,12 +56,35 @@ describe('RightDrawer 右栏精简', () => {
     const wrapper = mount(ChannelSchedulePane, {
       shallow: true,
       props: {
-        channelId: 7, museNativeTasks: [nativeTask], museNativeLoading: false,
-        agents: [], channels: [],
+        channelId: 7, agents: [], channels: [],
       },
     })
     await flushPromises()
     expect(wrapper.text()).not.toContain('原生定时标题')
+    wrapper.unmount()
+  })
+
+  it('动态页签原生区块改为成员详情入口，点击跳转成员页签', async () => {
+    const agent = {
+      id: 1, handle: 'muse-63rw', display_name: '阿枢', transport: 'muse_direct',
+      has_muse_cookie: true, status: 'idle',
+    } as never
+    const channel = {
+      id: 7, name: '万神殿', members: [{ agent_id: 1, handle: 'muse-63rw', display_name: '阿枢', channel_role: 'supervisor' }],
+    } as never
+    const wrapper = mount(RightDrawer, {
+      shallow: true,
+      props: {
+        open: true, activeTab: 'native', channelId: 7, tasks: [],
+        museNativeTasks: [nativeTask], museNativeLoading: false,
+        agents: [agent], channels: [channel], messages: [], contextBundle: null,
+      },
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('原生目标与活动已移至成员详情')
+    const chip = wrapper.findAll('button').find((button) => button.text().includes('阿枢'))
+    await chip!.trigger('click')
+    expect(wrapper.emitted('changeTab')?.slice(-1)[0]).toEqual(['members'])
     wrapper.unmount()
   })
 })

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { ChevronRight } from 'lucide-vue-next'
 import { channelApi } from '@/api/channels'
 import type { ChannelOut } from '@/types/muse'
 
@@ -7,6 +8,7 @@ const props = defineProps<{ channel: ChannelOut | null }>()
 const emit = defineEmits<{
   (e: 'toast', payload: { text: string; tone: 'info' | 'success' | 'error' }): void
   (e: 'changed'): void
+  (e: 'openAgent', agentId: number): void
 }>()
 
 const roles = [
@@ -51,10 +53,22 @@ async function setDefault(value: string) {
       </select>
     </div>
     <div v-for="m in members" :key="m.agent_id" class="rounded-xl border border-[#E8E8EC] bg-white p-3 flex items-center gap-2">
-      <div class="flex-1 min-w-0">
-        <div class="font-medium text-[#111113] truncate">{{ m.display_name }}</div>
-        <div class="text-[11px] text-[#8A8A93]">@{{ m.handle }}</div>
-      </div>
+      <button
+        type="button"
+        class="flex min-w-0 flex-1 items-center gap-2 text-left"
+        :title="$t('layout.0113')"
+        :aria-label="`${$t('layout.0113')}: ${m.display_name}`"
+        @click="emit('openAgent', m.agent_id)"
+      >
+        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#18181B] text-xs font-semibold text-white">
+          {{ m.display_name.slice(0, 1).toUpperCase() }}
+        </span>
+        <span class="min-w-0 flex-1">
+          <span class="block font-medium text-[#111113] truncate">{{ m.display_name }}</span>
+          <span class="block text-[11px] text-[#8A8A93]">@{{ m.handle }}</span>
+        </span>
+        <ChevronRight class="h-4 w-4 shrink-0 text-[#A1A1AA]" />
+      </button>
       <select
         class="rounded-lg border border-[#E4E4E8] bg-white px-2 py-1.5 shrink-0"
         :value="m.channel_role || 'member'"
