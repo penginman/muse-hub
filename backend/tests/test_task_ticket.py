@@ -246,8 +246,8 @@ def test_marker_parsing_tolerance_and_rules():
     ]
     assert tickets.parse_complete_blocks("【任务完成 7】好了") == [(7, "好了")]
     assert tickets.parse_review_blocks("【任务审查 #7 驳回】不行") == [(7, False, "不行")]
-    assert "【任务单】" in DEFAULT_TEAM_RULES
-    assert "【任务完成 #单号】" in DEFAULT_TEAM_RULES
+    assert "任务完成 #单号" in DEFAULT_TEAM_RULES
+    assert "任务审查 #单号" in DEFAULT_TEAM_RULES
 
 
 def _feedback_texts(channel_id):
@@ -316,3 +316,26 @@ def test_bare_block_without_marker_creates_for_role_supervisor(
         task = db.scalar(select(Task).where(Task.channel_id == channel["id"]))
         assert task is not None and task.title == "裸块任务"
         assert task.assignee_agent_id == worker["id"]
+
+
+def test_bare_complete_review_and_dedupe(client, admin_headers, agent_factory):
+    boss, worker, channel = _setup(client, admin_headers, agent_factory)
+    block = (f"标题：裸格式单\n负责人：@{worker['handle']}\n详情：做事")
+    _post_as(boss["id"], channel["id"], block)
+    _post_as(boss["id"], channel["id"], f"复述一下：\n{block}")
+    with SessionLocal() as db:
+        tasks = list(db.scalars(select(Task).where(
+            Task.channel_id == channel["id"])).all())
+        assert len(tasks) == 1  # same title+assignee open ticket deduped
+        ticket_id = tasks[0].id
+    # Quoted discussion must not complete it.
+    _post_as(worker["id"], channel["id"],
+             f"引用讨论：\n> 任务完成 #{ticket_id}\n> 假结果")
+    with SessionLocal() as db:
+        assert db.get(Task, ticket_id).status in ("pending", "running")
+    _post_as(worker["id"], channel["id"], f"任务完成 #{ticket_id}\n真结果")
+    with SessionLocal() as db:
+        assert db.get(Task, ticket_id).status == "waiting_human"
+    _post_as(boss["id"], channel["id"], f"任务审查 #{ticket_id} 通过\n好")
+    with SessionLocal() as db:
+        assert db.get(Task, ticket_id).status == "done"
