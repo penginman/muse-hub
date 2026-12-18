@@ -67,7 +67,19 @@ function renderTextSegment(segment: string): string {
     .join('')
 }
 
+const parseCache = new Map<string, MarkdownBlock[]>()
+const PARSE_CACHE_LIMIT = 300
+
 export function parseMarkdownBlocks(raw: string): MarkdownBlock[] {
+  const cached = parseCache.get(raw)
+  if (cached) return cached
+  const blocks = parseMarkdownBlocksUncached(raw)
+  if (parseCache.size >= PARSE_CACHE_LIMIT) parseCache.clear()
+  parseCache.set(raw, blocks)
+  return blocks
+}
+
+function parseMarkdownBlocksUncached(raw: string): MarkdownBlock[] {
   const text = (raw || '').replace(/\r\n/g, '\n').replace(/\[\[hatch_[a-zA-Z0-9_.:-]+\]\]/g, '').trim()
   const blocks: MarkdownBlock[] = []
   const fenceRe = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g

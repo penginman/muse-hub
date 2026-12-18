@@ -22,6 +22,27 @@ export interface LiveRunRow {
   startedAt: string | null
 }
 
+// LiveProgressBar and ExecutionStatusPane poll the same channel; share one
+// in-flight request and a short-lived result instead of doubling traffic.
+const sharedFetches = new Map<number, { at: number; promise: Promise<LiveRunItemOut[]> }>()
+
+function fetchLiveItems(channelId: number): Promise<LiveRunItemOut[]> {
+  const existing = sharedFetches.get(channelId)
+  if (existing && Date.now() - existing.at < 1500) return existing.promise
+  const promise = channelApi.liveStatus(channelId)
+    .then((res) => res.items || [])
+    .catch((error) => {
+      sharedFetches.delete(channelId)
+      throw error
+    })
+  sharedFetches.set(channelId, { at: Date.now(), promise })
+  return promise
+}
+
+export function clearLiveRunsFetchCache(): void {
+  sharedFetches.clear()
+}
+
 const ACTIVE_AGENT_STATUSES = ['working', 'thinking', 'discussing', 'waiting_human']
 const STATUS_RANK: Record<string, number> = { waiting_approval: 0, running: 1, queued: 2 }
 
@@ -118,9 +139,9 @@ export function useLiveRuns(options: {
     const seq = ++reqSeq
     if (!channelId) { liveItems.value = []; ensurePolling(); return }
     try {
-      const res = await channelApi.liveStatus(channelId)
+      const items = await fetchLiveItems(channelId)
       if (seq !== reqSeq || channelId !== options.channelId()) return
-      liveItems.value = res.items || []
+      liveItems.value = items
       pollFailures = 0
       tickSec.value = 0
       ensurePolling()

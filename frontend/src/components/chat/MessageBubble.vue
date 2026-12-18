@@ -113,8 +113,11 @@ function startTyping() {
   const fresh = !isHuman.value && Date.now() - arrived < TYPING_WINDOW_MS
   if (!fresh || displayContent.value.length < 8) return
   shownContent.value = ''
+  // Cap the typing effect at ~40 ticks regardless of length: re-parsing
+  // markdown every 24ms for thousands of ticks janks long replies.
+  const step = Math.max(3, Math.ceil(displayContent.value.length / 40))
   typingTimer = window.setInterval(() => {
-    const next = shownContent.value.length + 3
+    const next = shownContent.value.length + step
     if (next >= displayContent.value.length) {
       stopTyping()
       return

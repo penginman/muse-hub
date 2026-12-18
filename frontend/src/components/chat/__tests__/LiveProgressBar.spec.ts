@@ -5,6 +5,7 @@ import type { AgentOut, MessageOut } from '@/types/muse'
 
 const { liveStatus } = vi.hoisted(() => ({ liveStatus: vi.fn() }))
 vi.mock('@/api/channels', () => ({ channelApi: { liveStatus } }))
+import { clearLiveRunsFetchCache } from '@/composables/useLiveRuns'
 
 const agent = (id: number, displayName: string, status = 'working') => ({
   id, handle: `muse-${id}`, display_name: displayName, role: 'dev',
@@ -26,6 +27,7 @@ const message = (createdAt: string): MessageOut => ({
 
 describe('LiveProgressBar 极简执行指示', () => {
   beforeEach(() => {
+    clearLiveRunsFetchCache()
     liveStatus.mockResolvedValue({ items: [run(7, 1)], total: 1 })
   })
 

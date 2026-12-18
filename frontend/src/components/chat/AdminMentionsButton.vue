@@ -35,7 +35,12 @@ async function load(): Promise<void> {
 }
 
 watch(() => props.channelId, () => { open.value = false; void load() }, { immediate: true })
-watch(() => props.refreshKey, () => { void load() })
+let refreshTimer: number | null = null
+watch(() => props.refreshKey, () => {
+  // New messages can arrive in bursts; coalesce badge refreshes.
+  if (refreshTimer !== null) window.clearTimeout(refreshTimer)
+  refreshTimer = window.setTimeout(() => { refreshTimer = null; void load() }, 700)
+})
 
 async function toggle(): Promise<void> {
   open.value = !open.value
@@ -69,6 +74,7 @@ onMounted(() => {
   document.addEventListener('keydown', onDocKeydown)
 })
 onUnmounted(() => {
+  if (refreshTimer !== null) window.clearTimeout(refreshTimer)
   document.removeEventListener('pointerdown', onDocPointerDown)
   document.removeEventListener('keydown', onDocKeydown)
 })

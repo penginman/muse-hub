@@ -10,6 +10,7 @@
     />
     <video
       v-else-if="videoUrl"
+      ref="videoEl"
       :src="videoUrl"
       :poster="previewUrl || undefined"
       :style="previewStyle"
@@ -34,7 +35,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { avatarThumbnail, avatarVideo, type AvatarState } from '@/api/voiceAvatarDiag'
 import { loadAgentAvatar, loadHubAvatarUrl } from '@/composables/useAgentAvatars'
 import { avatarMotionEnabled } from '@/composables/useAvatarMotion'
@@ -61,6 +62,8 @@ const props = withDefaults(defineProps<{
 const avatar = ref<AvatarState | null>(null)
 const hubPreviewUrl = ref('')
 let hubSeq = 0
+const videoEl = ref<HTMLVideoElement | null>(null)
+let videoObserver: IntersectionObserver | null = null
 const previewUrl = ref('')
 const videoUrl = ref('')
 let requestSeq = 0
@@ -157,7 +160,23 @@ watch(() => props.agentId, load, { immediate: true })
 watch(() => [props.agentId, props.customAvatarUrl] as const, loadHubAvatar, { immediate: true })
 watch(avatarMotionEnabled, refreshMedia)
 watch(scene, () => { if (avatar.value) void refreshMedia() })
+onMounted(() => {
+  // Many animated avatars decoding off-screen is a steady CPU/battery cost.
+  if (typeof IntersectionObserver === 'undefined') return
+  videoObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      const video = entry.target as HTMLVideoElement
+      if (entry.isIntersecting) void video.play().catch(() => {})
+      else video.pause()
+    }
+  })
+  watch(videoEl, (el, previous) => {
+    if (previous) videoObserver?.unobserve(previous)
+    if (el) videoObserver?.observe(el)
+  }, { immediate: true })
+})
 onBeforeUnmount(() => {
+  videoObserver?.disconnect()
   requestSeq += 1
   mediaSeq += 1
   releaseMedia()

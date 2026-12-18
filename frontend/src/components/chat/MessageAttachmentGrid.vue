@@ -80,6 +80,8 @@ function failVideo(att: MessageAttachment): void {
             v-else
             :src="imgSrc(att)"
             :alt="att.filename"
+            loading="lazy"
+            decoding="async"
             class="block max-w-full"
             :class="[singleImage ? 'w-full sm:max-w-[360px] max-h-[50vh] sm:max-h-[380px] object-contain' : 'w-[148px] h-[148px] sm:w-[172px] sm:h-[172px] object-cover', imgLoaded[att.file_id] ? '' : 'min-h-[160px] animate-pulse bg-[#ECECEF]']"
             @load="imgLoaded[att.file_id] = true"
