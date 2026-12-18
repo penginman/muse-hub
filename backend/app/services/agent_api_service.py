@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.exceptions import AppError, ForbiddenError, NotFoundError
-from app.models import API_PERMISSIONS, Agent, AgentApiToken
+from app.models import API_PERMISSIONS, Agent, AgentApiToken, Channel, ChannelMember
 from app.models.agent_api import default_permissions
 from app.models.base import utcnow
 
@@ -29,12 +29,20 @@ def get_token_row(db: Session, agent_id: int) -> AgentApiToken | None:
         AgentApiToken.agent_id == agent_id))
 
 
-def panel_dict(row: AgentApiToken | None) -> dict:
+def is_supervisor_anywhere(db: Session, agent: Agent) -> bool:
+    return bool(db.scalar(select(ChannelMember.id).where(
+        ChannelMember.agent_id == agent.id,
+        ChannelMember.channel_role == "supervisor",
+    ).limit(1)) or db.scalar(select(Channel.id).where(
+        Channel.default_agent_id == agent.id).limit(1)))
+
+
+def panel_dict(row: AgentApiToken | None, supervisor: bool = False) -> dict:
     """Admin panel view: masked hash only, never the plaintext token."""
     if row is None:
         return {
             "exists": False, "token_hash_masked": None,
-            "permissions": default_permissions(), "last_used_at": None,
+            "permissions": default_permissions(supervisor), "last_used_at": None,
             "created_at": None, "rotated_at": None, "revoked": False,
         }
     return {
@@ -53,7 +61,10 @@ def rotate_token(db: Session, agent: Agent) -> tuple[str, AgentApiToken]:
     token = TOKEN_PREFIX + secrets.token_urlsafe(32)
     row = get_token_row(db, agent.id)
     if row is None:
-        row = AgentApiToken(agent_id=agent.id, token_hash=_hash(token))
+        row = AgentApiToken(
+            agent_id=agent.id, token_hash=_hash(token),
+            permissions_json=json.dumps(default_permissions(
+                is_supervisor_anywhere(db, agent))))
         db.add(row)
     else:
         row.token_hash = _hash(token)

@@ -194,9 +194,10 @@ def panel_token(
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> dict:
-    _agent_or_404(db, agent_id)
+    agent = _agent_or_404(db, agent_id)
     return {"data": agent_api_service.panel_dict(
-        agent_api_service.get_token_row(db, agent_id))}
+        agent_api_service.get_token_row(db, agent_id),
+        agent_api_service.is_supervisor_anywhere(db, agent))}
 
 
 @router.put("/api/agents/{agent_id}/api-access/permissions", response_model=Data[dict])
