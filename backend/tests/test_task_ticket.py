@@ -298,3 +298,21 @@ def test_malformed_review_and_complete_markers_feedback(
     assert len(texts) == 2, texts
     assert "任务审查标记未生效" in texts[0] and "通过" in texts[0]
     assert "任务完成标记未生效" in texts[1] and "#单号" in texts[1]
+
+
+def test_bare_block_without_marker_creates_for_role_supervisor(
+    client, admin_headers, agent_factory
+):
+    """Marker line stripped in transit + default agent elsewhere: still create."""
+    boss, worker, channel = _setup(client, admin_headers, agent_factory)
+    with SessionLocal() as db:
+        # Default agent points at the worker; boss is supervisor by role.
+        db.get(Channel, channel["id"]).default_agent_id = worker["id"]
+        db.commit()
+    _post_as(boss["id"], channel["id"],
+             f"实测建单：\n\n\n标题：裸块任务\n负责人：@{worker['handle']}\n"
+             "详情：标记行被剥掉也要建单。")
+    with SessionLocal() as db:
+        task = db.scalar(select(Task).where(Task.channel_id == channel["id"]))
+        assert task is not None and task.title == "裸块任务"
+        assert task.assignee_agent_id == worker["id"]
