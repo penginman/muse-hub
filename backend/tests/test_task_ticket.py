@@ -1,5 +1,6 @@
 """Lightweight task tickets: markers, status flow and ticket APIs."""
 
+from types import SimpleNamespace
 import uuid
 
 import pytest
@@ -8,7 +9,8 @@ from sqlalchemy import select, update
 from app.core.db import SessionLocal
 from app.models import Agent, AgentRun, Channel, Message, Task
 from app.schemas.bridge import AgentMessageIn
-from app.services import bridge_service, task_ticket_service as tickets
+from app.services import bridge_service, hosted_runner, task_ticket_service as tickets
+from app.services.muse_direct_runtime import prompting
 from app.services.muse_direct_runtime.prompting import DEFAULT_TEAM_RULES, _open_tickets_block
 
 
@@ -248,8 +250,12 @@ def test_marker_parsing_tolerance_and_rules():
     assert tickets.parse_review_blocks("【任务审查 #7 驳回】不行") == [(7, False, "不行")]
     assert "任务完成 #单号" in DEFAULT_TEAM_RULES
     assert "任务审查 #单号" in DEFAULT_TEAM_RULES
-    assert "任务完成 #单号" in DEFAULT_TEAM_RULES
-    assert "任务审查 #单号" in DEFAULT_TEAM_RULES
+    assert "首选接口" in DEFAULT_TEAM_RULES
+    assert "/api/agent-api/tickets" in DEFAULT_TEAM_RULES
+    assert "标记备用" in DEFAULT_TEAM_RULES
+    for legacy in ("任务单开始", "任务完成开始", "任务审查开始",
+                   "【任务单】", "【任务完成", "【任务审查"):
+        assert legacy not in DEFAULT_TEAM_RULES
 
 
 def _feedback_texts(channel_id):
@@ -282,6 +288,8 @@ def test_marker_failures_are_visible_in_channel(
     texts = _feedback_texts(channel["id"])
     assert len(texts) == 4, texts
     assert "缺少负责人、详情" in texts[0]
+    assert "三行块" in texts[0] and "/api/agent-api/tickets" in texts[0]
+    assert "【任务单】" not in texts[0]
     assert "@nobody-here 不存在" in texts[1]
     assert "只有频道主管" in texts[2]
     assert "#999999 不存在" in texts[3]
@@ -299,7 +307,12 @@ def test_malformed_review_and_complete_markers_feedback(
     texts = _feedback_texts(channel["id"])
     assert len(texts) == 2, texts
     assert "任务审查标记未生效" in texts[0] and "通过" in texts[0]
+    assert "任务审查 #单号 通过" in texts[0]
+    assert "/api/agent-api/tickets/{id}/review" in texts[0]
     assert "任务完成标记未生效" in texts[1] and "#单号" in texts[1]
+    assert "任务完成 #单号" in texts[1]
+    assert "/api/agent-api/tickets/{id}/complete" in texts[1]
+    assert "【任务审查" not in texts[0] and "【任务完成" not in texts[1]
 
 
 def test_bare_block_without_marker_creates_for_role_supervisor(
@@ -356,3 +369,25 @@ def test_plain_text_marker_format(client, admin_headers, agent_factory):
              f"任务审查开始 #{ticket_id} 通过\n好\n任务审查结束")
     with SessionLocal() as db:
         assert db.get(Task, ticket_id).status == "done"
+
+
+def test_ticket_wording_teaches_api_first_bare_fallback():
+    """Rules + task prompts (direct & hosted) teach one format only."""
+    task = SimpleNamespace(id=42, title="文案单", instruction="统一文案")
+    direct = prompting._task_prompt(task)
+    agent = SimpleNamespace(handle="boss", system_prompt="", model_id="mock")
+    hosted_system = hosted_runner._system_prompt(agent, {})
+    hosted_task = hosted_runner._build_messages(
+        agent, task, {"tier1": [], "tier3": []})[-1]["content"]
+    for text in (DEFAULT_TEAM_RULES, hosted_system):
+        assert "首选接口" in text and "标记备用" in text
+        assert "标题：/负责人：@handle/详情：" in text
+        assert "任务完成 #单号" in text and "任务审查 #单号" in text
+    for text in (direct, hosted_task):
+        assert "/api/agent-api/tickets/42/complete" in text
+        assert "任务完成 #42" in text
+    for text in (DEFAULT_TEAM_RULES, direct, hosted_system, hosted_task):
+        for legacy in ("任务单开始", "任务完成开始", "任务审查开始",
+                       "任务单结束", "任务完成结束", "任务审查结束",
+                       "【任务单】", "【任务完成", "【任务审查"):
+            assert legacy not in text, (legacy, text)
