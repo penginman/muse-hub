@@ -252,8 +252,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (kind === 'agent.updated' || kind === 'agent.avatar.updated') {
       const id = Number(payload.agent_id || payload.id)
       const target = agents.value.find((a) => a.id === id)
-      if (target && 'hub_avatar_url' in payload) {
-        target.hub_avatar_url = (payload.hub_avatar_url as string | null) ?? null
+      if (target && ('custom_avatar_url' in payload || 'hub_avatar_url' in payload)) {
+        target.custom_avatar_url = ((payload.custom_avatar_url ?? payload.hub_avatar_url) as string | null) ?? null
       } else {
         agentApi.list(1, 100).then((r) => (agents.value = r.items)).catch(() => {})
       }

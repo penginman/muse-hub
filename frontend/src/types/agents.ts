@@ -39,7 +39,7 @@ export interface AgentOut {
   quota_checked_at?: string | null
   approval_policy: 'manual' | 'yolo'
   handshaked_at: string | null
-  hub_avatar_url?: string | null
+  custom_avatar_url?: string | null
   current_task_id: number | null
   current_step: string | null
   progress: number

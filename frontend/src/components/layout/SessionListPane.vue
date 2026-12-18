@@ -247,7 +247,7 @@ function avatarTone(seed: number): string {
           @click="saveListScroll(); emit('openDm', a.id)"
         >
           <div class="relative shrink-0">
-            <AgentAvatar :agent-id="a.id" :name="a.handle" :tone-class="a.status === 'pending_handshake' ? 'bg-[#E4E4E8] text-[#71717A]' : avatarTone(a.id + 2)" :agent-status="a.status" :agent-step="a.current_step" :agent-progress="a.progress" :hub-avatar-url="a.hub_avatar_url" class="w-9 h-9 rounded-full text-[11px] font-semibold ring-1 ring-black/[0.05]" />
+            <AgentAvatar :agent-id="a.id" :name="a.handle" :tone-class="a.status === 'pending_handshake' ? 'bg-[#E4E4E8] text-[#71717A]' : avatarTone(a.id + 2)" :agent-status="a.status" :agent-step="a.current_step" :agent-progress="a.progress" :custom-avatar-url="a.custom_avatar_url" class="w-9 h-9 rounded-full text-[11px] font-semibold ring-1 ring-black/[0.05]" />
             <span class="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-[#F7F7F8] dark:ring-[#16171B]" :class="statusDotClass(a.status)" :title="statusLabel(a)" />
           </div>
           <div class="min-w-0 flex-1">

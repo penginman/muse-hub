@@ -38,7 +38,7 @@ async function onAvatarFile(event: Event): Promise<void> {
   avatarBusy.value = true
   try {
     const url = await uploadHubAvatar(props.agent.id, file)
-    props.agent.hub_avatar_url = url ?? `/api/agents/${props.agent.id}/hub-avatar?v=${Date.now()}`
+    props.agent.custom_avatar_url = url ?? `/api/agents/${props.agent.id}/custom-avatar?v=${Date.now()}`
     emit('toast', { text: i18nText('layout.0119'), tone: 'success' })
   } catch (error) {
     emit('toast', { text: error instanceof Error ? error.message : i18nText('layout.0117'), tone: 'error' })
@@ -52,7 +52,7 @@ async function onResetAvatar(): Promise<void> {
   avatarBusy.value = true
   try {
     await resetHubAvatar(props.agent.id)
-    props.agent.hub_avatar_url = null
+    props.agent.custom_avatar_url = null
     emit('toast', { text: i18nText('layout.0120'), tone: 'success' })
   } catch (error) {
     emit('toast', { text: error instanceof Error ? error.message : i18nText('layout.0118'), tone: 'error' })
@@ -77,7 +77,7 @@ const roleLabels: Record<string, string> = {
     </button>
 
     <div class="flex items-center gap-2.5 rounded-xl border border-[#E8E8EC] bg-white p-3">
-      <AgentAvatar :agent-id="agent.id" :name="agent.display_name" :agent-status="agent.status" :hub-avatar-url="agent.hub_avatar_url" tone-class="bg-[#18181B] text-white" class="h-10 w-10 rounded-xl text-sm font-semibold" />
+      <AgentAvatar :agent-id="agent.id" :name="agent.display_name" :agent-status="agent.status" :custom-avatar-url="agent.custom_avatar_url" tone-class="bg-[#18181B] text-white" class="h-10 w-10 rounded-xl text-sm font-semibold" />
       <span class="min-w-0 flex-1">
         <span class="block truncate text-[13px] font-semibold text-[#111113]">{{ agent.display_name }}</span>
         <span class="block truncate text-[11px] text-[#8A8A93]">@{{ agent.handle }}</span>
@@ -91,13 +91,13 @@ const roleLabels: Record<string, string> = {
     <div class="flex items-center gap-2 rounded-xl border border-[#E8E8EC] bg-white p-3">
       <span class="min-w-0 flex-1">
         <span class="block text-[12px] font-medium text-[#111113]">{{ $t('layout.0121') }}</span>
-        <span class="block truncate text-[11px] text-[#8A8A93]">{{ agent.hub_avatar_url ? $t('layout.0119') : $t('layout.0118') }}</span>
+        <span class="block truncate text-[11px] text-[#8A8A93]">{{ agent.custom_avatar_url ? $t('layout.0119') : $t('layout.0118') }}</span>
       </span>
       <input ref="avatarInput" type="file" accept="image/*" class="hidden" @change="onAvatarFile" />
       <button type="button" :disabled="avatarBusy" class="inline-flex h-9 items-center gap-1 rounded-xl bg-[#18181B] px-2.5 text-[11.5px] font-medium text-white pressable disabled:opacity-50" @click="avatarInput?.click()">
         <ImageUp class="h-3.5 w-3.5" />{{ $t('layout.0117') }}
       </button>
-      <button v-if="agent.hub_avatar_url" type="button" :disabled="avatarBusy" class="inline-flex h-9 items-center gap-1 rounded-xl border border-[#E4E4E8] bg-white px-2.5 text-[11.5px] font-medium text-[#52525B] pressable disabled:opacity-50 dark:hover:bg-white/10" @click="onResetAvatar">
+      <button v-if="agent.custom_avatar_url" type="button" :disabled="avatarBusy" class="inline-flex h-9 items-center gap-1 rounded-xl border border-[#E4E4E8] bg-white px-2.5 text-[11.5px] font-medium text-[#52525B] pressable disabled:opacity-50 dark:hover:bg-white/10" @click="onResetAvatar">
         <RotateCcw class="h-3.5 w-3.5" />{{ $t('layout.0118') }}
       </button>
     </div>

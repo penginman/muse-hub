@@ -3,7 +3,7 @@
     <img
       v-if="hubPreviewUrl"
       :src="hubPreviewUrl"
-      data-testid="agent-hub-avatar-image"
+      data-testid="agent-custom-avatar-image"
       class="h-full w-full object-cover"
       alt=""
       aria-hidden="true"

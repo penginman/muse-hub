@@ -52,7 +52,7 @@ function pick(action: 'login' | 'edit' | 'browse') {
     <div class="flex items-start justify-between gap-2">
       <div class="flex items-center gap-3 min-w-0">
         <div class="relative w-10 h-10 shrink-0">
-          <AgentAvatar :agent-id="agent.id" :name="agent.display_name" :tone-class="avatarTone" :agent-status="agent.status" :agent-step="agent.current_step" :agent-progress="agent.progress" :hub-avatar-url="agent.hub_avatar_url" class="w-10 h-10 rounded-xl text-[13px] font-semibold ring-1 ring-black/[0.06]" />
+          <AgentAvatar :agent-id="agent.id" :name="agent.display_name" :tone-class="avatarTone" :agent-status="agent.status" :agent-step="agent.current_step" :agent-progress="agent.progress" :custom-avatar-url="agent.custom_avatar_url" class="w-10 h-10 rounded-xl text-[13px] font-semibold ring-1 ring-black/[0.06]" />
           <span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-white" :class="statusBadge.dot" />
         </div>
         <div class="min-w-0">

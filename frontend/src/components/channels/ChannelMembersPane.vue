@@ -61,7 +61,7 @@ async function setDefault(value: string) {
         :aria-label="`${$t('layout.0113')}: ${m.display_name}`"
         @click="emit('openAgent', m.agent_id)"
       >
-        <AgentAvatar :agent-id="m.agent_id" :name="m.display_name" :hub-avatar-url="m.hub_avatar_url" tone-class="bg-[#18181B] text-white" class="h-9 w-9 rounded-lg text-xs font-semibold" />
+        <AgentAvatar :agent-id="m.agent_id" :name="m.display_name" :custom-avatar-url="m.custom_avatar_url" tone-class="bg-[#18181B] text-white" class="h-9 w-9 rounded-lg text-xs font-semibold" />
         <span class="min-w-0 flex-1">
           <span class="block font-medium text-[#111113] truncate">{{ m.display_name }}</span>
           <span class="block text-[11px] text-[#8A8A93]">@{{ m.handle }}</span>

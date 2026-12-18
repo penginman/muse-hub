@@ -2,16 +2,21 @@ import { apiRequest, getStoredToken } from './client'
 
 /**
  * Hub custom avatar contract (aligned with backend):
- *   AgentOut.hub_avatar_url / ChannelMemberOut.hub_avatar_url: string | null
+ *   AgentOut.custom_avatar_url / ChannelMemberOut.custom_avatar_url: string | null
  *     Custom avatar wins over the Muse native avatar; null = native.
  *     Relative /api/... URLs are fetched with the admin bearer token.
- *   POST   /api/agents/{id}/hub-avatar   multipart file upload (admin)
- *   DELETE /api/agents/{id}/hub-avatar   reset to native (admin)
- *   Broadcast: agent.updated {id, hub_avatar_url}
+ *   POST   /api/agents/{id}/custom-avatar   multipart file upload (admin)
+ *   DELETE /api/agents/{id}/custom-avatar   reset to native (admin)
+ *   Broadcast: agent.updated {id, custom_avatar_url}
  */
 export function extractHubAvatarUrl(payload: unknown): string | null {
-  const raw = payload as { hub_avatar_url?: unknown; agent?: { hub_avatar_url?: unknown } } | null
-  const value = raw?.hub_avatar_url ?? raw?.agent?.hub_avatar_url
+  const raw = payload as {
+    custom_avatar_url?: unknown
+    hub_avatar_url?: unknown
+    agent?: { custom_avatar_url?: unknown; hub_avatar_url?: unknown }
+  } | null
+  const value = raw?.custom_avatar_url ?? raw?.hub_avatar_url
+    ?? raw?.agent?.custom_avatar_url ?? raw?.agent?.hub_avatar_url
   return typeof value === 'string' && value ? value : null
 }
 
@@ -26,7 +31,7 @@ export async function fetchHubAvatarBlob(url: string): Promise<Blob> {
 export async function uploadHubAvatar(agentId: number, file: File): Promise<string | null> {
   const form = new FormData()
   form.append('file', file)
-  const payload = await apiRequest<unknown>(`/api/agents/${agentId}/hub-avatar`, {
+  const payload = await apiRequest<unknown>(`/api/agents/${agentId}/custom-avatar`, {
     method: 'POST',
     body: form,
   })
@@ -34,5 +39,5 @@ export async function uploadHubAvatar(agentId: number, file: File): Promise<stri
 }
 
 export async function resetHubAvatar(agentId: number): Promise<void> {
-  await apiRequest<unknown>(`/api/agents/${agentId}/hub-avatar`, { method: 'DELETE' })
+  await apiRequest<unknown>(`/api/agents/${agentId}/custom-avatar`, { method: 'DELETE' })
 }
