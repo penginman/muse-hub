@@ -10,7 +10,7 @@ import ChannelWorkspacePane from '@/components/channels/ChannelWorkspacePane.vue
 import ChannelSchedulePane from '@/components/tasks/ChannelSchedulePane.vue'
 import ExecutionStatusPane from '@/components/tasks/ExecutionStatusPane.vue'
 import { scheduledJobApi } from '@/api/scheduled-jobs'
-import TaskBoardPanel from '@/components/tasks/TaskBoardPanel.vue'
+import TaskTicketPanel from '@/components/tasks/TaskTicketPanel.vue'
 import type { RightDrawerTab } from '@/types/navigation'
 import type { AgentOut, ChannelOut, ContextBundleOut, MessageOut, MuseNativeTaskOut, TaskOut } from '@/types/muse'
 import { useMobileLayer, useOverlayLayer } from '@/components/layout/overlayLayer'
@@ -142,17 +142,16 @@ watch(
       @changed="emit('refreshContext')"
       @open-agent="openAgentDetail"
     />
-    <TaskBoardPanel
+    <!-- Task tickets replace the legacy heavy task board (cross-channel queue,
+         scheduler panels, heavy create form). TaskBoardPanel code is retained
+         but no longer rendered. -->
+    <TaskTicketPanel
       v-else-if="activeTab === 'tasks'"
-      :tasks="tasks"
-      :agents="agents"
       :channel-id="channelId"
-      :loading="loading"
+      :agents="agents"
+      :legacy-tasks="tasks"
       @toast="emit('toast', $event)"
-      @create-task="emit('createTask')"
-      @cancel-task="emit('cancelTask', $event)"
-      @reassign-task="emit('reassignTask', $event)"
-      @task-changed="emit('taskChanged')"
+      @jump-message="emit('jumpMessage', $event)"
     />
     <div v-else-if="activeTab === 'native'" class="flex-1 overflow-y-auto feishu-scroll p-3 space-y-4 text-xs">
       <ExecutionStatusPane
