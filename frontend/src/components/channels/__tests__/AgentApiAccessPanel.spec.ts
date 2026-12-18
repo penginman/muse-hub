@@ -82,4 +82,14 @@ describe('AgentApiAccessPanel 接口权限面板', () => {
     expect(wrapper.text()).toContain('已吊销')
     wrapper.unmount()
   })
+
+  it('总览卡片头部显示智能体名与 handle，一屏区分四人', async () => {
+    const wrapper = mount(AgentApiAccessPanel, {
+      props: { agentId: 3, agentName: '星火', agentHandle: 'muse-2vmj' },
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('星火')
+    expect(wrapper.text()).toContain('@muse-2vmj')
+    wrapper.unmount()
+  })
 })

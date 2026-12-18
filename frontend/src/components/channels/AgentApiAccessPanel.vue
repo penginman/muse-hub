@@ -5,7 +5,7 @@ import { agentApiAccessApi, type AgentApiAccess, type AgentApiPermission } from 
 import { formatChatTime } from '@/utils/chatTime'
 import { t as i18nText } from '@/i18n'
 
-const props = defineProps<{ agentId: number }>()
+const props = defineProps<{ agentId: number; agentName?: string; agentHandle?: string }>()
 const emit = defineEmits<{
   (e: 'toast', payload: { text: string; tone: 'info' | 'success' | 'error' }): void
 }>()
@@ -65,8 +65,11 @@ onMounted(load)
 <template>
   <div class="rounded-xl border border-[#E8E8EC] bg-white p-3" data-testid="agent-api-access-panel">
     <div class="flex items-center gap-1.5">
-      <KeyRound class="h-3.5 w-3.5 text-[#8A8A93]" />
-      <span class="text-[12px] font-semibold text-[#111113]">{{ $t('layout.0123') }}</span>
+      <KeyRound class="h-3.5 w-3.5 shrink-0 text-[#8A8A93]" />
+      <span class="min-w-0 flex-1 truncate text-[12px] font-semibold text-[#111113]">
+        {{ agentName || $t('layout.0123') }}
+        <span v-if="agentHandle" class="font-normal text-[#8A8A93]">@{{ agentHandle }}</span>
+      </span>
       <span
         v-if="access?.revoked"
         class="rounded-full bg-[#FEF2F2] px-1.5 py-0.5 text-[10px] font-medium text-[#DC2626] dark:bg-[#DC2626]/15"

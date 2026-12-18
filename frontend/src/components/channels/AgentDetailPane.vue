@@ -6,7 +6,6 @@ import { resetHubAvatar, uploadHubAvatar } from '@/api/agentAvatar'
 import { t as i18nText } from '@/i18n'
 import NativeActivityGoalsPane from '@/components/tasks/NativeActivityGoalsPane.vue'
 import NativeSchedulesSection from '@/components/tasks/NativeSchedulesSection.vue'
-import AgentApiAccessPanel from '@/components/channels/AgentApiAccessPanel.vue'
 import { agentStatusMeta } from '@/utils/chatComposer'
 import type { AgentOut, MuseNativeTaskOut } from '@/types/muse'
 
@@ -102,8 +101,6 @@ const roleLabels: Record<string, string> = {
         <RotateCcw class="h-3.5 w-3.5" />{{ $t('layout.0118') }}
       </button>
     </div>
-
-    <AgentApiAccessPanel :agent-id="agent.id" @toast="emit('toast', $event)" />
 
     <template v-if="isNativeAgent">
       <NativeSchedulesSection

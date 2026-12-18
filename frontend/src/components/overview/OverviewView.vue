@@ -11,6 +11,7 @@ import FleetGalleryModal from '@/components/agents/FleetGalleryModal.vue'
 import FleetMemoryModal from '@/components/agents/FleetMemoryModal.vue'
 import OverviewAlertsBanner from './OverviewAlertsBanner.vue'
 import IdeaCardsStrip from './IdeaCardsStrip.vue'
+import AgentApiAccessPanel from '@/components/channels/AgentApiAccessPanel.vue'
 import type { VmPreviewItem } from '@/api/vmMediaOps'
 import type { AgentOut, ChannelOut, OverviewAlertOut, OverviewOut } from '@/types/muse'
 
@@ -229,6 +230,23 @@ onMounted(load)
               </section>
             </div>
           </div>
+
+          <section data-testid="overview-api-access">
+            <div class="mb-2 flex items-center justify-between gap-2">
+              <span class="text-[13px] font-semibold text-[#111113]">{{ $t('layout.0123') }}</span>
+              <span class="text-[11px] text-[#8A8A93]">{{ $t('layout.0127') }}</span>
+            </div>
+            <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <AgentApiAccessPanel
+                v-for="a in agents"
+                :key="a.id"
+                :agent-id="a.id"
+                :agent-name="a.display_name"
+                :agent-handle="a.handle"
+                @toast="emit('toast', $event)"
+              />
+            </div>
+          </section>
 
           <IdeaCardsStrip :agents="agents" @toast="emit('toast', $event)" />
         </template>
