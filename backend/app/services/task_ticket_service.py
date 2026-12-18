@@ -247,6 +247,48 @@ def _parse_create_block(body: str) -> dict | None:
     return {"title": title, "handle": handle, "detail": detail}
 
 
+_BARE_CREATE_RE = re.compile(
+    r"(?:^|\n)\s*标题\s*[:：]\s*(.+)\n\s*(?:负责人|指派给|assignee)\s*[:：]\s*@?([A-Za-z0-9][A-Za-z0-9_-]*)\s*\n\s*(?:详情|要求|说明)\s*[:：]\s*(.+?)(?=\n\s*\n|$)",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def parse_bare_create_blocks(content: str) -> list[dict]:
+    """Ticket blocks whose marker line was stripped before reaching Hub.
+
+    Live evidence 2026-12-18: supervisor ticket messages arrived with the
+    marker line missing (blank line, then 标题/负责人/详情), so neither
+    creation nor feedback triggered. A bare labelled block from the
+    supervisor is unambiguous enough to create from.
+    """
+    return [
+        {"title": m.group(1).strip(), "handle": m.group(2).strip(),
+         "detail": m.group(3).strip()}
+        for m in _BARE_CREATE_RE.finditer(content or "")
+        if m.group(1).strip() and m.group(3).strip()
+    ]
+
+
+def _is_ticket_supervisor(db: Session, channel: Channel, agent: Agent) -> bool:
+    """Default agent OR supervisor-role member may create/review tickets.
+
+    supervisor_agent() prefers the default agent exclusively; when the
+    default points at someone else, the role supervisor's markers were
+    silently ignored.
+    """
+    if channel.default_agent_id == agent.id:
+        return db.scalar(select(ChannelMember.id).where(
+            ChannelMember.channel_id == channel.id,
+            ChannelMember.agent_id == agent.id,
+            ChannelMember.channel_role != "observer",
+        )) is not None
+    return db.scalar(select(ChannelMember.id).where(
+        ChannelMember.channel_id == channel.id,
+        ChannelMember.agent_id == agent.id,
+        ChannelMember.channel_role == "supervisor",
+    )) is not None
+
+
 def parse_complete_blocks(content: str) -> list[tuple[int, str]]:
     return [
         (int(m.group(1)), m.group(2).strip())
@@ -428,13 +470,17 @@ def process_message_markers(
     }
     if channel.channel_type != "group" or not message.content:
         return outcome
-    if "【任务" not in message.content:
+    bare_blocks = (
+        parse_bare_create_blocks(message.content)
+        if "【任务单】" not in message.content else []
+    )
+    if "【任务" not in message.content and not bare_blocks:
         return outcome
     channel_id = channel.id
     try:
         supervisor = shared_workspace_service.supervisor_agent(db, channel)
-        is_supervisor = supervisor is not None and supervisor.id == agent.id
-        wants_create = "【任务单】" in message.content
+        is_supervisor = _is_ticket_supervisor(db, channel, agent)
+        wants_create = "【任务单】" in message.content or bool(bare_blocks)
         wants_review = "【任务审查" in message.content
         if (wants_create or wants_review) and not is_supervisor:
             who = f"@{supervisor.handle}" if supervisor else "（未设置）"
@@ -450,7 +496,7 @@ def process_message_markers(
                     f"⚠️ 任务单未创建：{problem}。正确格式：【任务单】标题：…"
                     "负责人：@handle 详情：…【/任务单】",
                     outcome)
-            for block in parse_create_blocks(message.content):
+            for block in [*parse_create_blocks(message.content), *bare_blocks]:
                 _create_from_block(db, channel, message, agent, block, outcome)
         if is_supervisor and wants_review:
             review_blocks = parse_review_blocks(message.content)
