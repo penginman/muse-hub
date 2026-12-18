@@ -164,7 +164,8 @@ def test_interrupt_agent_aborts_await_rich_without_retry(monkeypatch):
 
 
 def test_side_chat_async_followup_and_adjacent_screenshot_merge(client, admin_headers, agent_factory, monkeypatch):
-    from app.models import Agent, ChannelMember, Message
+    from app.models import Agent, AgentRun, ChannelMember, Message
+    from app.models.base import utcnow
     from app.services import muse_direct_client
 
     agent = agent_factory(transport="muse_direct", muse_cookie="hatch_sess=side-followup")
@@ -176,6 +177,15 @@ def test_side_chat_async_followup_and_adjacent_screenshot_merge(client, admin_he
         ag.proactive_target = "dm"
         cm = db.query(ChannelMember).filter_by(channel_id=ch["id"], agent_id=agent["id"]).first()
         cm.meta_session_id = "side-sess-huawei"
+        # Async follow-up belongs to a just-finished run in this channel.
+        trigger = Message(channel_id=ch["id"], sender_type="human",
+                          sender_name="admin", msg_type="chat", content="截图",
+                          mentions_json="[]", hop_count=0, meta_json="{}")
+        db.add(trigger)
+        db.flush()
+        db.add(AgentRun(channel_id=ch["id"], agent_id=agent["id"],
+                        trigger_message_id=trigger.id, trigger_type="mention",
+                        status="done", finished_at=utcnow()))
         db.commit()
 
     def fake_list(_agent, session_id=None, limit=30):

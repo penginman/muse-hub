@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.db import SessionLocal
@@ -246,12 +247,11 @@ def test_emoji_reply_becomes_reaction_and_read_marked_at_start(
     assert posted.status_code == 201, posted.text
     trigger_id = posted.json()["data"]["id"]
     with SessionLocal() as db:
-        run = AgentRun(
-            channel_id=channel["id"], agent_id=boss["id"],
-            trigger_message_id=trigger_id, trigger_type="mention", status="queued",
-        )
-        db.add(run)
-        db.commit()
+        # Unmentioned admin message queues for the supervisor (boss) alone.
+        run = db.scalar(select(AgentRun).where(
+            AgentRun.trigger_message_id == trigger_id,
+            AgentRun.agent_id == boss["id"]))
+        assert run is not None
         agent = db.get(Agent, boss["id"])
         prepared = runs._prepare_run(db, run, agent)
         assert prepared is not None
