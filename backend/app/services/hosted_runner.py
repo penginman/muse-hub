@@ -17,8 +17,8 @@ from app.models.base import utcnow
 from app.realtime.hub import manager
 from app.schemas.bridge import AgentMessageIn, TaskCompleteIn
 from app.services import (
-    bridge_service, channel_service, context_service, discussion_service,
-    error_text, llm_connectivity_service, task_service,
+    agent_memory_service, bridge_service, channel_service, context_service,
+    discussion_service, error_text, llm_connectivity_service, task_service,
 )
 
 logger = logging.getLogger("muse.hosted_runner")
@@ -196,6 +196,12 @@ def _prepare_run(db, run: AgentRun, agent: Agent) -> tuple[Task, str, dict] | No
             task_service.cancel_run_after_claim_loss(db, run.id, agent.id)
             return None
     _ensure_member(db, run.channel_id, agent.id)
+    member = db.scalar(select(ChannelMember).where(
+        ChannelMember.channel_id == run.channel_id, ChannelMember.agent_id == agent.id
+    ))
+    if member is not None and trigger is not None:
+        # Read is marked when the run starts, not after the reply lands.
+        member.last_read_message_id = max(int(member.last_read_message_id or 0), trigger.id)
     db.execute(update(AgentRun).where(AgentRun.id == run.id, AgentRun.status == "queued").values(
         status="running", started_at=utcnow()))
     agent.status = "working"
@@ -234,12 +240,23 @@ async def _finish_success(db, run: AgentRun, agent: Agent, task: Task, lease_tok
     agent.current_step = "正在发布回复"
     _add_step(db, run.id, "progress", {"progress": 80, "current_step": "正在发布回复"})
     db.commit()
-    message, result = bridge_service.post_message(
-        db, agent, run.channel_id, AgentMessageIn(content=reply, task_id=task.id), run_id=run.id
-    )
-    await bridge_service.broadcast_message_result(db, message, result)
-    if run.trigger_type == "discuss":
-        discussion_service.finalize_discussion(db, run, agent, message)
+    emojis = agent_memory_service.emoji_only_reactions(reply)
+    if emojis and run.trigger_message_id is not None:
+        # Emoji-only reply becomes a reaction on the trigger, no text bubble.
+        reacted = agent_memory_service.add_reactions(
+            db, agent, run.channel_id, run.trigger_message_id, emojis
+        )
+        message = reacted["message"]
+        await manager.broadcast(
+            run.channel_id, "message.updated", context_service.message_to_dict(message)
+        )
+    else:
+        message, result = bridge_service.post_message(
+            db, agent, run.channel_id, AgentMessageIn(content=reply, task_id=task.id), run_id=run.id
+        )
+        await bridge_service.broadcast_message_result(db, message, result)
+        if run.trigger_type == "discuss":
+            discussion_service.finalize_discussion(db, run, agent, message)
     completed = None
     if task.id is not None:
         payload = TaskCompleteIn(lease_token=lease_token, status="done", result_summary=reply[:2000])

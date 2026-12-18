@@ -3,7 +3,6 @@
 import mimetypes
 import re
 
-from app.core.config import settings
 from app.models import Agent, Message
 from app.services import media_service, muse_direct_client
 from app.services.muse_direct import vm_media_ops
@@ -178,8 +177,26 @@ def _trigger_file_id(item: dict) -> str:
     return url[len("/api/media/"):].split("?", 1)[0].split("/", 1)[0]
 
 
+def _upload_trigger_file(agent: Agent, path, remote_name: str) -> str | None:
+    """Upload once, retry once on failure; return the VM path or None."""
+    for _attempt in (1, 2):
+        try:
+            remote = muse_direct_client.upload_file_to_vm(agent, str(path), remote_name)
+        except Exception as error:  # noqa: BLE001 - retried once, then reported
+            logger.warning("trigger attachment upload failed: %s", error)
+            remote = None
+        if remote:
+            return remote
+    return None
+
+
 def _stage_trigger_attachments(agent: Agent, trigger: Message | None) -> str:
-    """Upload human or teammate-agent attachments into the target VM workspace."""
+    """Upload human/teammate attachments into the VM; failures are explicit.
+
+    No login-protected media URL is ever handed to the VM as a fallback
+    (it would only 401 there); a failed delivery is stated in the prompt so
+    the agent tells the owner instead of pretending it saw the file.
+    """
     if trigger is None:
         return ""
     rows = (trigger.meta or {}).get("attachments") or []
@@ -188,23 +205,27 @@ def _stage_trigger_attachments(agent: Agent, trigger: Message | None) -> str:
     for item in rows[:6]:
         if not isinstance(item, dict):
             continue
+        name = str(item.get("filename") or "附件")
         file_id = _trigger_file_id(item)
         if not file_id:
+            lines.append(f"[附件 {name} 投递失败：缺少文件标识，未能送达沙箱，请告知主人重新发送]")
             continue
         try:
             path, metadata = media_service.get_file_path(file_id)
             name = str(item.get("filename") or metadata.get("filename") or path.name)
-            remote_name = f"hub_inbox/{name}" if inbox else name
-            remote = muse_direct_client.upload_file_to_vm(agent, str(path), remote_name)
-            if remote:
-                lines.append(f"[附件 {name} 已上传到沙箱：{remote}]")
-            else:
-                url = str(item.get("url") or f"/api/media/{file_id}")
-                lines.append(f"[附件 {name}：{settings.public_base_url.rstrip('/')}{url}]")
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:  # noqa: BLE001 - reported, never a dead link
             logger.warning("trigger attachment staging failed: %s", error)
+            lines.append(f"[附件 {name} 投递失败：服务器上找不到该文件，未能送达沙箱，请告知主人重新发送]")
+            continue
+        remote = _upload_trigger_file(agent, path, f"hub_inbox/{name}" if inbox else name)
+        if remote:
+            lines.append(f"[附件 {name} 已上传到沙箱：{remote}]")
+        else:
+            lines.append(
+                f"[附件 {name} 投递失败：重试一次后仍未能上传到沙箱"
+                "（可能超过大小上限或 VM 不可达），请告知主人，不要假装已看到附件内容]"
+            )
     return "\n".join(lines)
-
 
 __all__ = [
     "_vm_direct_attachment",

@@ -9,7 +9,7 @@ from sqlalchemy.orm import object_session
 
 from app.core.config import settings
 from app.models import Agent, Channel, ChannelMember, Message
-from app.services import context_service
+from app.services import context_service, shared_workspace_service
 from app.services.muse_direct_runtime.helpers import _agent_channel
 
 ACTIVE_TASK_STATUSES = ("pending", "running", "waiting_human")
@@ -27,6 +27,11 @@ def preview_prompt(db, agent_id: int, channel_id: int | None = None) -> dict | N
         Message.channel_id == channel.id
     ).order_by(Message.id.desc()).limit(1))
     context = context_service.get_context(db, channel.id, trigger.thread_id if trigger else None)
+    context["shared_workspace"] = shared_workspace_service.prompt_context(db, channel, agent.id)
+    member = db.scalar(select(ChannelMember).where(
+        ChannelMember.channel_id == channel.id, ChannelMember.agent_id == agent.id
+    ))
+    context["read_cursor"] = int(member.last_read_message_id or 0) if member else 0
     task = SimpleNamespace(id=None, title="回复频道消息", instruction=trigger.content if trigger else "")
     prompt = _build_prompt(agent, task, trigger, context, _channel_roster(db, channel.id))
     return {"agent_id": agent.id, "channel_id": channel.id, "prompt": prompt}
@@ -60,54 +65,56 @@ def _personal_memory_block(context: dict) -> str:
     return "【主人长期记忆（所有 Agent 共用）】\n" + "\n".join(f"- {line[:120]}" for line in lines[:8])
 
 
-def _delta_peer_messages(context: dict, agent_id: int | None, trigger_id: int | None) -> list[dict]:
-    """Return only unread group messages from other participants since this agent last spoke."""
+MAX_UNREAD_DELTA_MESSAGES = 5
+MAX_UNREAD_DELTA_CHARS = 180
+
+
+def _unread_peer_rows(context: dict, agent_id: int | None, trigger_id: int | None) -> list[dict]:
+    """Unread peer messages since the read cursor / own last message.
+
+    The cursor captured before the run starts is authoritative; the agent's
+    own last message is a floor so already-answered chatter never replays.
+    """
     if context.get("channel_type") == "dm":
         return []
     tier3 = [m for m in context.get("tier3", []) if m.get("id") != trigger_id and m.get("content")]
-    last_self_idx = -1
+    marker = int(context.get("read_cursor") or 0)
     if agent_id is not None:
-        for idx, msg in enumerate(tier3):
-            if msg.get("sender_type") == "agent" and msg.get("sender_id") == agent_id:
-                last_self_idx = idx
-    missed = [
-        m for m in tier3[last_self_idx + 1:]
-        if m.get("sender_type") != "system" and m.get("msg_type") != "secret_receipt"
+        own = [int(m["id"]) for m in tier3
+               if m.get("sender_type") == "agent" and m.get("sender_id") == agent_id and m.get("id")]
+        marker = max(marker, max(own, default=0))
+    return [
+        m for m in tier3
+        if int(m.get("id") or 0) > marker
+        and not (m.get("sender_type") == "agent" and m.get("sender_id") == agent_id)
+        and m.get("sender_type") != "system" and m.get("msg_type") != "secret_receipt"
     ]
-    return missed[-5:]
+
+
+def _delta_peer_messages(context: dict, agent_id: int | None, trigger_id: int | None) -> list[dict]:
+    """Return the capped tail of unread peer messages attached to the prompt."""
+    return _unread_peer_rows(context, agent_id, trigger_id)[-MAX_UNREAD_DELTA_MESSAGES:]
 
 
 def _unread_peer_count(context: dict, agent_id: int | None, trigger_id: int | None) -> int:
-    """Count unread peer messages after this agent's last message, excluding system noise."""
-    if context.get("channel_type") == "dm":
-        return 0
-    tier3 = [
-        m for m in context.get("tier3", [])
-        if m.get("id") != trigger_id and m.get("content")
-    ]
-    last_self_idx = -1
-    if agent_id is not None:
-        for idx, msg in enumerate(tier3):
-            if msg.get("sender_type") == "agent" and msg.get("sender_id") == agent_id:
-                last_self_idx = idx
-    return sum(
-        1 for m in tier3[last_self_idx + 1:]
-        if m.get("sender_type") != "system" and m.get("msg_type") != "secret_receipt"
-    )
-
-
-def _active_task_count(context: dict) -> int:
-    """Count pending/running/waiting-human tasks already known in Tier 2."""
-    return sum(1 for task in context.get("tier2", []) if task.get("status") in ACTIVE_TASK_STATUSES)
+    """Count unread peer messages in the current context window."""
+    return len(_unread_peer_rows(context, agent_id, trigger_id))
 
 
 def _delta_peer_block(context: dict, trigger_id: int | None, agent_id: int | None) -> str:
-    """Format only peer messages this agent has not seen in its own session."""
-    missed = _delta_peer_messages(context, agent_id, trigger_id)
-    if not missed:
+    """Format the capped unread increment; no pull tool is needed to see it."""
+    rows = _unread_peer_rows(context, agent_id, trigger_id)
+    if not rows:
         return ""
-    chat_lines = [f"{m.get('sender_name')}: {str(m.get('content'))[:180]}" for m in missed]
-    return "【期间队友新消息】\n" + "\n".join(chat_lines)
+    missed = rows[-MAX_UNREAD_DELTA_MESSAGES:]
+    header = "【期间队友新消息】"
+    if len(rows) > len(missed):
+        header = f"【期间队友新消息】（未读 {len(rows)} 条，显示最近 {len(missed)} 条）"
+    lines = [
+        f"{m.get('sender_name')}: {str(m.get('content'))[:MAX_UNREAD_DELTA_CHARS]}"
+        for m in missed
+    ]
+    return header + "\n" + "\n".join(lines)
 
 
 def _format_recent(
@@ -147,27 +154,33 @@ def _recent_messages_block(context: dict, trigger_id: int | None, limit: int = 8
     return "【最近群聊上下文】\n" + "\n".join(lines)
 
 
-def _context_pull_block(context: dict, agent_id: int | None = None, trigger_id: int | None = None) -> str:
-    """Give a direct agent a minimal live signal only when unread messages or tasks exist."""
-    channel_id = context.get("channel_id") or 0
-    unread = _unread_peer_count(context, agent_id, trigger_id)
-    active_tasks = _active_task_count(context)
-    if unread == 0 and active_tasks == 0:
+def _shared_workspace_block(context: dict) -> str:
+    """Tell the agent where the channel workspace is and who may write it."""
+    info = context.get("shared_workspace") or {}
+    path = str(info.get("path") or "").strip()
+    if not path or context.get("channel_type") == "dm":
         return ""
-    parts: list[str] = []
-    if unread:
-        parts.append(f"未读{unread}")
-    if active_tasks:
-        parts.append(f"任务{active_tasks}")
-    return f"[{' '.join(parts)} | hubctl.py brief {channel_id}]"
+    if info.get("is_supervisor"):
+        return (
+            f"【频道共享工作区】{path}/（README.md、MEMORY.md、STATUS.md、decisions.md）"
+            "已同步到你的 VM，你是主管、唯一写入者：结论拍板、状态变化时直接更新对应文件，"
+            "回复后系统会拉回服务器并自动提交；不要把频道结论只留在聊天里。"
+        )
+    supervisor = str(info.get("supervisor_handle") or "").strip()
+    writer = f"主管 @{supervisor}" if supervisor else "频道主管"
+    return (
+        f"【频道共享工作区】{path}/ 是只读快照，由{writer}单写维护；"
+        "需要沉淀结论时在群里建议记什么，不要直接改这些文件（改动不会被回收）。"
+    )
 
 
 def _synced_context_blocks(
     context: dict, trigger_id: int | None, agent_id: int, *, bootstrap_level: str = "full"
 ) -> list[str]:
-    """Bootstrap once per session; later messages carry only unseen peer deltas."""
+    """Bootstrap once per session; every message carries the unread increment."""
     if settings.context_pull_enabled:
-        return []
+        delta = _delta_peer_block(context, trigger_id, agent_id)
+        return [delta] if delta else []
     blocks: list[str] = []
     recent = _format_recent(
         context, trigger_id, agent_id, bootstrap_level=bootstrap_level
@@ -189,7 +202,7 @@ DEFAULT_TEAM_RULES = (
     "4. 权限边界与安全红线：严禁擅自支付、转账、下单、改密、注销、删库或对外公开报名/发帖；即使在 YOLO 模式，涉及资金、账号变更或不可逆操作也必须停下等主人明确批准。\n"
     "5. 敏感凭证零复述：阅后即焚安全凭证仅用于当次验证，严禁在聊天、日志、摘要或 MEMORY.md 中复述明文凭据。\n"
     "6. 定时任务与频道边界：定时提醒与巡检完成后精炼回报结果，不刷屏、不打扰无关频道。\n"
-    "7. 按需访问本地 API（强制规则）：群聊消息格式为 [#频道名·频道ID] 发送者：内容，系统绝不在每条消息中重复塞历史上下文或长期记忆以节省 Token。凡涉及队友发言、未读群聊、任务状态或历史决议，必须主动运行 `python your_files/.hub/hubctl.py brief <频道ID>`（或 `unread`/`memory`）访问本地 API 核实后再答，严禁凭空猜测或编造；结论拍板后提炼 2~5 行写入 MEMORY.md；修改 SOUL.md / AGENTS.md 请调用 `hubctl.py propose-soul` 提交提案。"
+    "7. 频道共享工作区：群聊消息格式为 [#频道名·频道ID] 发送者：内容，未读队友消息增量会随消息附带，无需再跑任何拉取工具。每个频道有共享工作区 workspace/hub-shared/channel-<频道ID>/（README.md、MEMORY.md、STATUS.md、decisions.md），由频道主管单写维护：主管在结论拍板、状态变化时更新对应文件，其他成员只读快照、只在群里建议记录什么，不要直接改这些文件。"
 )
 
 
@@ -209,6 +222,7 @@ def _bootstrap_hash(agent: Agent, context: dict | None, roster: str = "") -> str
         "roster": roster,
         "summary": summary,
         "pinned_rules": _pinned_rules(context),
+        "shared_workspace": context.get("shared_workspace") or {},
     }
     hashes = []
     for payload in (static_payload, dynamic_payload):
@@ -266,8 +280,13 @@ def _task_prompt(task) -> str:
 def _synced_prompt(agent, task, trigger, context, roster, discussion, personal, ch_type, level, synced, pull):
     """Prompt for synced/pull agents: envelope plus bootstrap/update blocks only."""
     if task.id is not None:
-        prompt = _task_prompt(task)
-        return f"{prompt}\n\n{personal}"[:20000] if personal else prompt
+        parts = [_task_prompt(task)]
+        shared = _shared_workspace_block(context or {}) if level != "none" else ""
+        if shared:
+            parts.append(shared)
+        if personal:
+            parts.append(personal)
+        return "\n\n".join(parts)[:20000]
     if ch_type == "dm":
         prompt = str(trigger.content if trigger is not None else "")[:20000]
         return f"{prompt}\n\n{personal}"[:20000] if personal else prompt
@@ -281,6 +300,9 @@ def _synced_prompt(agent, task, trigger, context, roster, discussion, personal, 
         blocks.append(discussion)
     if roster and level != "none":
         blocks.append(f"【本频道成员】{roster}")
+    shared = _shared_workspace_block(context or {}) if level != "none" else ""
+    if shared:
+        blocks.append(shared)
     if personal:
         blocks.append(personal)
     return "\n\n".join(blocks)[:20000]
@@ -303,6 +325,10 @@ def _fallback_prompt(agent, task, trigger, context, roster, discussion, personal
             parts.append(personal)
         if level == "context" and roster:
             parts.append(f"【本频道成员】{roster}")
+        if level == "context":
+            shared = _shared_workspace_block(context or {})
+            if shared:
+                parts.append(shared)
         if recent:
             parts.append(recent)
         if task.id is not None:
@@ -320,6 +346,9 @@ def _fallback_prompt(agent, task, trigger, context, roster, discussion, personal
         parts.append(personal)
     if roster:
         parts.append(f"【本频道成员】{roster}")
+    shared = _shared_workspace_block(context or {})
+    if shared:
+        parts.append(shared)
     if recent:
         parts.append(recent)
     parts.append(_task_prompt(task) if task.id is not None else f"【当前待回复消息】{sender}：{body}")
@@ -356,7 +385,7 @@ __all__ = [
     "_pinned_rules",
     "_delta_peer_messages",
     "_unread_peer_count",
-    "_active_task_count",
+    "_shared_workspace_block",
     "_format_recent",
     "_recent_messages_block",
     "_personal_memory_block",

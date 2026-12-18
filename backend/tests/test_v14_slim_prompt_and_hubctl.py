@@ -58,7 +58,7 @@ def test_synced_group_prompt_includes_compact_context(monkeypatch):
     assert "【期间队友新消息】" in prompt
     assert "【最近群聊上下文】" in prompt
     assert "给我生成个美女视频" in prompt
-    assert "未读" not in prompt and "hubctl.py" not in prompt
+    assert "hubctl" not in prompt
     assert prompt.startswith("[研发群·7] 主人：在吗")
 
 
@@ -191,7 +191,7 @@ class _FakeDB:
         self.commits += 1
 
 
-def test_burn_persona_files_installs_hubctl(monkeypatch):
+def test_burn_persona_files_no_longer_installs_hubctl(monkeypatch):
     agent = _agent()
     db = _FakeDB()
     written = []
@@ -200,14 +200,14 @@ def test_burn_persona_files_installs_hubctl(monkeypatch):
         lambda agent, name, content: written.append(name),
     )
     monkeypatch.setattr(
-        workspace_service.hubctl_service, "install_hubctl_to_vm",
-        lambda agent: {"installed": True},
+        hubctl_service, "install_hubctl_to_vm",
+        lambda agent: (_ for _ in ()).throw(AssertionError("must not install")),
     )
     result = workspace_service.burn_persona_files(
         db, agent, "Alice", "worker", "do work",
         write_team_rules=False, backup_before_burn=False,
     )
-    assert result["hubctl_installed"] is True
+    assert result["hubctl_installed"] is False
     assert set(written) == {"SOUL.md", "IDENTITY.md"}
     assert db.commits == 1
 
@@ -223,7 +223,7 @@ def test_burn_persona_files_survives_hubctl_failure(monkeypatch):
     def boom(agent):
         raise RuntimeError("hub down")
 
-    monkeypatch.setattr(workspace_service.hubctl_service, "install_hubctl_to_vm", boom)
+    monkeypatch.setattr(hubctl_service, "install_hubctl_to_vm", boom)
     result = workspace_service.burn_persona_files(
         db, agent, "Alice", "worker", "do work",
         write_team_rules=False, backup_before_burn=False,

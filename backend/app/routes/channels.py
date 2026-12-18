@@ -37,6 +37,7 @@ from app.schemas.secret import SecretDispatchCreate
 from app.services import (
     agent_service, bridge_service, channel_service, context_service, export_service, live_status_service,
     message_service, muse_direct_client, native_ops_service, router_service, secret_service,
+    shared_workspace_service,
 )
 
 logger = logging.getLogger("muse.channels")
@@ -304,6 +305,12 @@ async def retry_message(
         "id": run.id, "agent_id": run.agent_id, "status": "queued", "trigger_message_id": run.trigger_message_id,
     })
     return {"data": {"run_id": run.id, "agent_id": run.agent_id, "status": run.status}}
+
+
+@router.get("/{channel_id}/shared-workspace", response_model=Data[dict])
+def get_shared_workspace(channel_id: int, db: Session = Depends(get_db)) -> dict:
+    """Return the channel shared-workspace files plus sync state."""
+    return {"data": shared_workspace_service.get_workspace(db, channel_id)}
 
 
 @router.get("/{channel_id}/live-status", response_model=Data[dict])

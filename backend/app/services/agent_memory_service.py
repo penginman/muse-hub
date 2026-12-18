@@ -1,6 +1,7 @@
 """Agent-owned channel memory snapshot and read-cursor operations."""
 
 import json
+import unicodedata
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -123,3 +124,66 @@ def toggle_reaction(db: Session, agent: Agent, channel_id: int, message_id: int,
     message.meta_json = json.dumps(meta, ensure_ascii=False)
     db.commit()
     return {"message_id": message_id, "emoji": emoji, "reactions": reactions}
+
+
+_EMOJI_RANGES = (
+    (0x1F000, 0x1FAFF), (0x2600, 0x27BF), (0x2300, 0x23FF),
+    (0x2B00, 0x2BFF), (0x1F1E6, 0x1F1FF),
+)
+_EMOJI_JOINERS = {"\u200d", "\ufe0f", "\ufe0e", "\u20e3"}
+
+
+def _is_emoji_char(char: str) -> bool:
+    """Whether one codepoint can be part of an emoji-only reply."""
+    code = ord(char)
+    if char in _EMOJI_JOINERS or 0x1F3FB <= code <= 0x1F3FF:  # joiners/skin tones
+        return True
+    if any(low <= code <= high for low, high in _EMOJI_RANGES):
+        return True
+    return unicodedata.category(char) == "So"
+
+
+def emoji_only_reactions(text: str) -> list[str]:
+    """Return the emoji list when a reply is emoji-only, else an empty list.
+
+    Grapheme-ish splitting: ZWJ sequences, skin tones and variation
+    selectors stay attached to their base emoji; repeats are deduped.
+    """
+    clean = "".join(str(text or "").split())
+    if not clean or len(clean) > 32 or not all(_is_emoji_char(c) for c in clean):
+        return []
+    if not any(unicodedata.category(c) == "So" or ord(c) >= 0x1F000 for c in clean):
+        return []
+    parts: list[str] = []
+    for char in clean:
+        regional = 0x1F1E6 <= ord(char) <= 0x1F1FF
+        joins = (
+            char in _EMOJI_JOINERS or 0x1F3FB <= ord(char) <= 0x1F3FF
+            or (regional and parts and len(parts[-1]) == 1
+                and 0x1F1E6 <= ord(parts[-1]) <= 0x1F1FF)
+        )
+        if parts and (joins or parts[-1].endswith("\u200d")):
+            parts[-1] += char
+        else:
+            parts.append(char)
+    return list(dict.fromkeys(part for part in parts if len(part) <= 16))
+
+
+def add_reactions(
+    db: Session, agent: Agent, channel_id: int, message_id: int, emojis: list[str]
+) -> dict:
+    """Idempotently add emoji reactions to a message (never toggles off)."""
+    _member_for_channel(db, agent, channel_id)
+    message = db.get(Message, message_id)
+    if message is None or message.channel_id != channel_id:
+        raise NotFoundError("消息不在本频道")
+    meta = message.meta
+    reactions = [r for r in meta.get("reactions", []) if isinstance(r, str)]
+    for emoji in emojis:
+        if emoji and emoji not in reactions:
+            reactions.append(emoji)
+    meta["reactions"] = reactions
+    message.meta_json = json.dumps(meta, ensure_ascii=False)
+    db.commit()
+    db.refresh(message)
+    return {"message_id": message_id, "reactions": reactions, "message": message}

@@ -46,7 +46,8 @@ On Linux/macOS use `source .venv/bin/activate` and `cp .env.example .env`.
 | `WB2API_BASE_URL` / `WB2API_API_KEY` | Hosted runner chat endpoint |
 | `ENABLE_HOSTED_RUNNER` | Default `true`; set `false` in tests |
 | `CONTEXT_WINDOW_MESSAGES` | Tier 3 window and summary trigger (default 20) |
-| `CONTEXT_PULL_ENABLED` | Default `true`; use the compact `hubctl` pull pointer in direct Muse group prompts instead of the recent-message blocks (set `false` to restore the legacy full-context prompt) |
+| `CONTEXT_PULL_ENABLED` | Default `true`; slim direct Muse group prompts (message + capped unread increment + shared-workspace note) instead of recent-message blocks (set `false` to restore the legacy full-context prompt) |
+| `SHARED_WORKSPACE_DIR` | Per-channel shared-workspace git repos (default: `shared-workspaces/` beside the SQLite DB); synced to the supervisor VM at `workspace/hub-shared/channel-<id>/` |
 | `APPROVAL_PIN` | Optional second-factor PIN for native approval decisions |
 | `ENABLE_MUSE_DIRECT_RUNNER` | Default `true`; set `false` in tests |
 | `ENABLE_QUOTA_REFRESH` | Default `true`; refresh Muse quota snapshots in background; set `false` in tests |

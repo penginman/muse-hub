@@ -9,7 +9,7 @@ from app.core.db import SessionLocal, release_connection
 from app.models import Agent, AgentRun, Channel, ChannelMember, Message
 from app.models.base import utcnow
 from app.realtime.hub import manager
-from app.services import bridge_service, context_service, muse_direct_client, notification_service
+from app.services import agent_memory_service, bridge_service, context_service, muse_direct_client, notification_service, shared_workspace_service
 from app.services.muse_direct_runtime.approvals import _mark_auth_expired
 from app.services.muse_direct_runtime.attachments import _save_vm_attachments
 from app.services.muse_direct_runtime.helpers import _agent_channel, _try_auto_refresh
@@ -190,7 +190,16 @@ def _sync_channel_session_followups(
         _session_seen_seq[key] = max_seq
         return []
     created: list[int] = []
+    reacted = False
     for rich in _collect_sync_rich_items(events, cursor, our_node_id):
+        emojis = agent_memory_service.emoji_only_reactions(str(rich.get("text") or ""))
+        if emojis and background_run is not None and not rich.get("files"):
+            # Late emoji-only reply: reaction on the trigger, no text bubble.
+            agent_memory_service.add_reactions(
+                db, agent, channel.id, background_run.trigger_message_id, emojis
+            )
+            reacted = True
+            continue
         message = _build_proactive_message(agent, channel, rich, proactive_badge=False, db=db)
         if message is None:
             continue
@@ -200,7 +209,7 @@ def _sync_channel_session_followups(
     _session_seen_seq[key] = max(cursor, max_seq)
     if max_seq > agent.last_seen_seq:
         agent.last_seen_seq = max_seq
-    if created and background_run is not None:
+    if (created or reacted) and background_run is not None:
         # The late final reply just landed: close the background run and
         # release the agent so its queue can move again.
         background_run.status = "done"
@@ -211,6 +220,8 @@ def _sync_channel_session_followups(
             agent.current_task_id = None
             agent.current_step = "回复完成"
             agent.progress = 100
+        # The supervisor may have edited the shared workspace meanwhile.
+        shared_workspace_service.pull_from_vm(db, agent, channel)
     return created
 
 def _sync_side_chat_followups(db, agent: Agent, our_node_id: str) -> list[int]:
