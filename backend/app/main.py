@@ -20,7 +20,7 @@ from app.routes import (
     realtime_sessions, spaces_ideas, subagents_browser, voice_avatar_diag, workspace_ext,
     fleet_control, fleet_memory, native_ops, vm_media_ops,
     agent_api, agent_bridge, agent_pull, agents, auth, channels, cloud_login, context, health, interactions, mcp, media, messages,
-    openai_compat, overview, personal_memory, playbooks, role_presets, scheduled_jobs, settings as settings_routes, soul_proposals, tasks,
+    openai_compat, overview, personal_memory, rules, playbooks, role_presets, scheduled_jobs, settings as settings_routes, soul_proposals, tasks,
     vm_screen, ws,
 )
 from app.services import agent_service, cloud_login_service, hosted_runner, muse_direct_runner, scheduler_service, task_service
@@ -113,6 +113,7 @@ def _register_routers(application: FastAPI) -> None:
     """Attach every API router in a stable order."""
     application.include_router(health.router)
     application.include_router(overview.router)
+    application.include_router(rules.router)
     application.include_router(auth.router)
     application.include_router(agents.router)
     application.include_router(agents.download_router)

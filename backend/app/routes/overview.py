@@ -14,6 +14,7 @@ from app.services import overview_service, rules_service
 
 class GlobalRulesIn(BaseModel):
     content: str
+    version: int | None = None
 
 
 router = APIRouter(
@@ -46,5 +47,6 @@ def put_global_rules(
     db: Session = Depends(get_db),
 ) -> dict:
     """Admin replaces the global layer; empty/oversized content is a 422."""
-    rules_service.update_global_rules(db, payload.content, f"admin:{admin.username}")
+    rules_service.update_global_rules(
+        db, payload.content, f"admin:{admin.username}", payload.version)
     return {"data": rules_service.global_rules_dict(db)}

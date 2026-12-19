@@ -18,7 +18,7 @@ import logging
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import AppError
+from app.core.exceptions import AppError, ConflictError
 from app.models import Channel, GlobalRules
 from app.models.base import utcnow
 from app.services import shared_workspace_service
@@ -107,8 +107,14 @@ def get_global_rules(db: Session) -> GlobalRules:
     return row
 
 
-def update_global_rules(db: Session, content: str, updated_by: str) -> GlobalRules:
-    """Replace the global layer; empty/oversized content is a visible 422."""
+def update_global_rules(
+    db: Session, content: str, updated_by: str, expected_version: int | None = None
+) -> GlobalRules:
+    """Replace the global layer; empty/oversized content is a visible 422.
+
+    ``expected_version`` is the editor's optimistic-concurrency guard
+    (frontend contract): a stale version is a 409, never a silent overwrite.
+    """
     clean = str(content or "").strip()
     if not clean:
         raise AppError("全局规则不能为空", status_code=422)
@@ -116,7 +122,10 @@ def update_global_rules(db: Session, content: str, updated_by: str) -> GlobalRul
         raise AppError(
             f"全局规则超过 {MAX_GLOBAL_RULES_CHARS} 字上限", status_code=422)
     row = get_global_rules(db)
+    if expected_version is not None and int(expected_version) != int(row.version or 1):
+        raise ConflictError("全局规则已被他人更新，请刷新后重新编辑")
     row.content = clean
+    row.version = int(row.version or 1) + 1
     row.updated_by = str(updated_by or "unknown")[:120]
     row.updated_at = utcnow()
     db.commit()
@@ -213,6 +222,7 @@ def global_rules_dict(db: Session) -> dict:
     layers = {"system": SYSTEM_BASELINE_RULES, "global": row.content, "project": ""}
     return {
         "content": row.content,
+        "version": int(row.version or 1),
         "updated_by": row.updated_by,
         "updated_at": row.updated_at,
         "system_baseline": SYSTEM_BASELINE_RULES,

@@ -248,3 +248,19 @@ def test_hosted_system_prompt_carries_three_layers():
     assert text.index("系统甲") < text.index("全局甲") < text.index("项目甲")
     default = hosted_runner._system_prompt(agent, {})
     assert "只有需行动/被提问者回文字" in default and "安全红线" in default
+
+
+def test_frontend_version_contract_and_409(client, admin_headers, restore_global_rules):
+    """Merged editor (#19) speaks GET/PUT /api/rules/global with version."""
+    assert client.get("/api/rules/global").status_code == 401
+    data = client.get("/api/rules/global", headers=admin_headers).json()["data"]
+    assert data["content"] == restore_global_rules
+    assert isinstance(data["version"], int) and data["version"] >= 1
+    stale = client.put("/api/rules/global", headers=admin_headers,
+                       json={"content": "过期编辑", "version": data["version"] + 99})
+    assert stale.status_code == 409, stale.text
+    saved = client.put("/api/rules/global", headers=admin_headers,
+                       json={"content": "编辑器保存的规则", "version": data["version"]})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["data"]["version"] == data["version"] + 1
+    assert saved.json()["data"]["content"] == "编辑器保存的规则"
