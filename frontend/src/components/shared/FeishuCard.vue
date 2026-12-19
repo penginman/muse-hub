@@ -34,7 +34,7 @@ const taskStatusMeta = computed(() => {
   const map: Record<string, { label: string; rail: string; pill: string; bar: string; stage: number }> = {
     pending: { label: i18nText("common.0001"), rail: 'from-[#18181B] to-[#3F3F46]', pill: 'bg-[#EEF2FF] text-[#4338CA]', bar: 'from-[#18181B] to-[#3F3F46]', stage: 1 },
     running: { label: i18nText("agents.0053"), rail: 'from-[#3F3F46] to-[#18181B]', pill: 'bg-[#E6F4FF] text-[#0958D9]', bar: 'from-[#3F3F46] to-[#18181B]', stage: 2 },
-    waiting_human: { label: i18nText("common.0002"), rail: 'from-[#F59E0B] to-[#F97316]', pill: 'bg-[#FFF7E6] text-[#D46B08]', bar: 'from-[#F59E0B] to-[#F97316]', stage: 2 },
+    waiting_human: { label: i18nText(props.task?.review_mode === 'human' ? "tasks.0336" : "tasks.0414"), rail: 'from-[#F59E0B] to-[#F97316]', pill: 'bg-[#FFF7E6] text-[#D46B08]', bar: 'from-[#F59E0B] to-[#F97316]', stage: 2 },
     done: { label: i18nText("common.0003"), rail: 'from-[#10B981] to-[#2EA121]', pill: 'bg-[#E8F8E5] text-[#237804]', bar: 'from-[#10B981] to-[#2EA121]', stage: 4 },
     failed: { label: i18nText("common.0004"), rail: 'from-[#F54A45] to-[#E11D48]', pill: 'bg-[#FEECEB] text-[#CF1322]', bar: 'from-[#F54A45] to-[#E11D48]', stage: 3 },
     cancelled: { label: i18nText("common.0005"), rail: 'from-[#9CA3AF] to-[#6B7280]', pill: 'bg-[#F2F3F5] text-[#646A73]', bar: 'from-[#9CA3AF] to-[#6B7280]', stage: 1 },

@@ -75,3 +75,22 @@ describe('OverviewView VM 预览墙接线', () => {
     wrapper.unmount()
   })
 })
+
+describe('OverviewView waiting_human 文案区分', () => {
+  it('活跃任务显示待审查，智能体真审批仍显示待审批', async () => {
+    getOverview.mockResolvedValue({
+      agents_summary: { online: 1, total: 1, working: 0, low_quota: 0 },
+      quota_summary: { average_remaining_percent: 80, checked_count: 1, total_topup_balance: 0 },
+      tasks_summary: { pending: 0, running: 0, waiting_human: 1 },
+      pending_approvals_count: 1,
+      active_tasks: [{ id: 29, channel_id: 1, channel_name: 'general', title: '小项前端', status: 'waiting_human', priority: 'normal', progress: 100, assignee_agent_id: 3, assignee_handle: 'muse-2vmj', current_step: null, updated_at: new Date().toISOString() }],
+      upcoming_jobs: [], alerts: [],
+    })
+    const waitingAgent = { ...agent, status: 'waiting_human' } as unknown as AgentOut
+    const wrapper = shallowMount(OverviewView, { props: { agents: [waitingAgent], channels: [] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('待审查')
+    expect(wrapper.text()).toContain('待审批')
+    wrapper.unmount()
+  })
+})

@@ -26,7 +26,7 @@ type TaskFilter = 'all' | 'active' | 'review' | 'done' | 'ended'
 const filterOptions = computed<Array<{ key: TaskFilter; label: string }>>(() => [
   { key: 'all', label: i18nText("agents.0104") },
   { key: 'active', label: i18nText("tasks.0057") },
-  { key: 'review', label: i18nText("tasks.0336") },
+  { key: 'review', label: i18nText("tasks.0414") },
   { key: 'done', label: i18nText("tasks.0236") },
   { key: 'ended', label: i18nText("tasks.0337") },
 ])
@@ -53,7 +53,7 @@ const assignableAgents = computed(() => sortAgentsForAssignment(props.agents))
 function hubStatusText(t: TaskOut): string {
   if (t.status === 'running') return i18nText("tasks.0338", { 0: t.progress })
   if (t.status === 'waiting_human' && t.review_mode === 'human') return i18nText("tasks.0336")
-  const map: Record<TaskOut['status'], string> = { pending: i18nText("tasks.0058"), running: i18nText("tasks.0057"), waiting_human: i18nText("agents.0054"), done: i18nText("tasks.0236"), failed: i18nText("tasks.0339"), cancelled: i18nText("common.0005") }
+  const map: Record<TaskOut['status'], string> = { pending: i18nText("tasks.0058"), running: i18nText("tasks.0057"), waiting_human: i18nText("tasks.0414"), done: i18nText("tasks.0236"), failed: i18nText("tasks.0339"), cancelled: i18nText("common.0005") }
   return map[t.status] || t.status
 }
 function toggleTask(taskId: number) {
