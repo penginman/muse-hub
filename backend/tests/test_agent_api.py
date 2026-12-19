@@ -41,7 +41,7 @@ def test_agent_api_ticket_flow_and_whitelist(client, admin_headers, agent_factor
     assert boss_token not in str(panel)
     assert panel["permissions"] == {
         "tickets.create": True, "tickets.read": True,
-        "tickets.complete": False, "tickets.review": True,
+        "tickets.complete": True, "tickets.review": True,
         "avatar.upload": True, "rules.write": True}
     worker_panel = client.get(
         f"/api/agents/{worker['id']}/api-access", headers=admin_headers

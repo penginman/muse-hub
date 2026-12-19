@@ -13,10 +13,10 @@ import re
 
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import AppError
+from app.core.exceptions import AppError, ForbiddenError
 from app.models import Agent, Message
 from app.models.base import utcnow
-from app.services import media_service
+from app.services import command_auth_service, media_service
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +83,21 @@ def process_message_marker(db: Session, message: Message, agent: Agent) -> dict 
         if file_id is None:
             logger.info("avatar marker without image from @%s ignored", agent.handle)
             return None
+        try:
+            command_auth_service.authorize(
+                db, agent, "avatar.upload", target_agent=agent)
+        except ForbiddenError as exc:
+            notice = Message(
+                channel_id=message.channel_id, sender_type="system",
+                sender_id=None, sender_name="system", msg_type="system",
+                content=f"⚠️ 设置头像标记未生效：{exc.detail}。",
+                mentions_json="[]", hop_count=0,
+                meta_json=json.dumps(
+                    {"avatar_marker_feedback": True}, ensure_ascii=False),
+            )
+            db.add(notice)
+            db.commit()
+            return {"feedback_message_id": notice.id}
         result = set_avatar(db, agent, file_id)
         meta = dict(message.meta or {})
         meta["avatar_updated"] = True

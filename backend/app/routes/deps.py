@@ -71,10 +71,22 @@ def get_current_agent(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> Agent:
-    """Resolve a Bearer agent token for external Muse bridge endpoints."""
+    """Resolve a Bearer agent token for external Muse bridge endpoints.
+
+    A revoked API token closes every external transport (bridge, MCP,
+    pull, soul proposals), not just the agent API: revocation must not
+    be bypassable by switching channel. Hub-dispatched internal runs
+    do not pass through here; their commands are gated per action by
+    command_auth_service.authorize instead.
+    """
     if credentials is None:
         raise _unauthorized()
-    return _agent_from_token(db, credentials.credentials)
+    agent = _agent_from_token(db, credentials.credentials)
+    from app.services import command_auth_service
+
+    if command_auth_service.is_revoked(db, agent):
+        raise ForbiddenError("智能体权限已被吊销，所有通道均被拒绝")
+    return agent
 
 
 def require_admin(user: User = Depends(get_current_user)) -> User:

@@ -10,7 +10,7 @@ from app.models import Agent, AgentRun, AgentRunStep, Channel, ChannelMember, In
 from app.models.base import utcnow
 from app.realtime.hub import manager
 from app.schemas.bridge import AgentMessageIn, HandshakeIn, HeartbeatIn, TaskCompleteIn, TaskProgressIn
-from app.services import agent_avatar_service, agent_memory_service, channel_service, context_service, discussion_service, interaction_service, router_service, run_service, secret_service, task_service, task_ticket_service
+from app.services import agent_avatar_service, agent_memory_service, channel_service, command_auth_service, context_service, discussion_service, interaction_service, router_service, run_service, secret_service, task_service, task_ticket_service
 
 HEARTBEAT_INTERVAL_SECONDS = 30
 POLL_TIMEOUT_SECONDS = 25
@@ -354,6 +354,8 @@ def _task_for_agent(db: Session, task_id: int, agent: Agent) -> Task:
 def claim_task(db: Session, task_id: int, agent: Agent) -> dict:
     """CAS-claim a task and mark its queued run as running."""
     task = _task_for_agent(db, task_id, agent)
+    command_auth_service.authorize(
+        db, agent, "tasks.claim", db.get(Channel, task.channel_id), task=task)
     claimed, token = task_service.claim_task(db, task.id, agent.id)
     run_service.transition_where(
         db,
@@ -378,6 +380,9 @@ def _next_step_no(db: Session, run_id: int) -> int:
 def report_progress(db: Session, task_id: int, agent: Agent, payload: TaskProgressIn) -> dict:
     """Renew the lease and persist progress plus a run step."""
     task = _task_for_agent(db, task_id, agent)
+    command_auth_service.authorize(
+        db, agent, "tasks.progress", db.get(Channel, task.channel_id),
+        task=task)
     task = task_service.renew_lease(db, task.id, payload.lease_token)
     task.progress = payload.progress
     task.current_step = payload.current_step
@@ -401,6 +406,13 @@ def report_progress(db: Session, task_id: int, agent: Agent, payload: TaskProgre
 def complete_task(db: Session, task_id: int, agent: Agent, payload: TaskCompleteIn) -> dict:
     """CAS-complete a leased task, honor human review and wake downstream tasks."""
     task = _task_for_agent(db, task_id, agent)
+    if task.status in ("waiting_human", "done"):
+        # Marker/API already wrote the result back; no state change, so
+        # no command to authorize (keeps internal runner retries safe).
+        return task_service.task_to_dict(task)
+    command_auth_service.authorize(
+        db, agent, "tickets.complete", db.get(Channel, task.channel_id),
+        task=task)
     target_status = payload.status
     if target_status == "done" and getattr(task, "review_mode", "auto") == "human":
         target_status = "waiting_human"
@@ -535,22 +547,14 @@ def post_message(
     result = router_service.route_message(db, channel, message, "chat")
     if leading_emojis and trigger is not None and content != payload.content:
         result["seen_reaction_message_id"] = trigger.id
-    avatar = agent_avatar_service.process_message_marker(db, message, agent)
-    if avatar is not None:
-        result["agent_avatar_update"] = avatar
+    _apply_avatar_marker(db, message, agent, result)
     if latest_run is not None:
         db.add(AgentRunStep(
             run_id=latest_run.id, step_no=_next_step_no(db, latest_run.id), kind="message",
             detail_json=json.dumps({"message_id": message.id, "content": payload.content}, ensure_ascii=False),
         ))
     db.commit()  # marker rollback must never lose the source message
-    tickets = task_ticket_service.process_message_markers(db, channel, message, agent)
-    if tickets["created"] or tickets["updated"]:
-        result["ticket_updates"] = [*tickets["created"], *tickets["updated"]]
-        result["ticket_card_message_ids"] = tickets["card_message_ids"]
-        result["ticket_run_ids"] = tickets["run_ids"]
-    if tickets.get("feedback_message_ids"):
-        result["ticket_feedback_message_ids"] = tickets["feedback_message_ids"]
+    _apply_ticket_markers(db, channel, message, agent, result)
     context_item = None
     if latest_run is not None:
         context_item = discussion_service.finalize_discussion(db, latest_run, agent, message)
@@ -560,6 +564,31 @@ def post_message(
     if context_item is not None:
         result["context_item_id"] = context_item.id
     return message, result
+
+
+def _apply_avatar_marker(db, message, agent, result) -> None:
+    """Avatar marker outcome into the broadcast result (update or notice)."""
+    avatar = agent_avatar_service.process_message_marker(db, message, agent)
+    if avatar is not None and avatar.get("feedback_message_id"):
+        result.setdefault("ticket_feedback_message_ids", []).append(
+            avatar["feedback_message_id"])
+    elif avatar is not None:
+        result["agent_avatar_update"] = avatar
+
+
+def _apply_ticket_markers(db, channel, message, agent, result) -> None:
+    """Ticket marker outcome into the broadcast result."""
+    tickets = task_ticket_service.process_message_markers(
+        db, channel, message, agent)
+    if tickets["created"] or tickets["updated"]:
+        result["ticket_updates"] = [*tickets["created"], *tickets["updated"]]
+        result["ticket_card_message_ids"] = tickets["card_message_ids"]
+        result["ticket_run_ids"] = tickets["run_ids"]
+    if tickets.get("feedback_message_ids"):
+        result["ticket_feedback_message_ids"] = [
+            *result.get("ticket_feedback_message_ids", []),
+            *tickets["feedback_message_ids"],
+        ]
 
 
 def list_channel_payloads(db: Session, agent: Agent) -> list[dict]:

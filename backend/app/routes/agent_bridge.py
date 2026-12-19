@@ -6,14 +6,14 @@ from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal, get_db
 from app.core.security import hash_agent_token, verify_agent_token
-from app.models import Agent, ChannelMember
+from app.models import Agent, Channel, ChannelMember
 from app.realtime.hub import manager
 from app.routes.deps import get_current_agent
 from app.schemas.bridge import AgentMessageIn, HandshakeIn, HeartbeatIn, TaskCompleteIn, TaskProgressIn
 from app.schemas.common import Data
 from app.schemas.interaction import InteractionCreate, InteractionOut
 from app.schemas.message import MessageCreated, MessageOut
-from app.services import bridge_service, context_service, interaction_service
+from app.services import bridge_service, command_auth_service, context_service, interaction_service
 
 router = APIRouter(tags=["agent-bridge"])
 
@@ -159,6 +159,8 @@ async def post_message(
     db: Session = Depends(get_db),
 ) -> dict:
     """Post an agent reply into a group or DM and route any new mentions."""
+    command_auth_service.authorize(
+        db, agent, "messages.post", db.get(Channel, channel_id))
     message, result = bridge_service.post_message(db, agent, channel_id, payload)
     data = _message_created(message, result)
     await _broadcast_message_result(db, message, result)
@@ -171,7 +173,11 @@ def _agent_from_token(token: str) -> Agent | None:
         return None
     with SessionLocal() as db:
         agent = db.scalar(select(Agent).where(Agent.token_hash == hash_agent_token(token)))
-        return agent if agent is not None and verify_agent_token(token, agent.token_hash) else None
+        if agent is None or not verify_agent_token(token, agent.token_hash):
+            return None
+        if command_auth_service.is_revoked(db, agent):
+            return None
+        return agent
 
 
 @router.websocket("/api/ws/agent")
