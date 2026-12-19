@@ -2,6 +2,13 @@
 
 版本号由根目录 `VERSION` 维护，后端 `app_version` 与前端 `package.json` 必须与其一致（有测试守护）。
 
+## 1.1.18+pengin.1（fork）
+
+### 上游同步
+- 合并上游 `Mengv0320/muse-hub` `adc2318`（安全登录卡/云登录、角色卡与批量应用、账号中心、OpenAI 真流式、Phase 0 UX 补洞），fork 版本升为 `1.1.18+pengin.1`，结束与上游同名同版。
+- 裁决保留 fork 差异：`write_team_rules` 不随上游删除，烧人格仍写 `AGENTS.md` 协作规范；审批同步双保留 fork 的状态变化广播与上游的凭据卡 `interaction.resolved` 广播。
+- CDP Cookie 注入默认关闭：新增 `ENABLE_CDP_COOKIE_INJECTION`（默认 `false`），关闭时不解密、不注入，云端浏览器照常打开目标链接；审查确认后再显式开启。
+
 ## 1.1.18
 
 ### 修复
@@ -21,6 +28,16 @@
 ### Agent 分配与体验打磨
 - **智能路由与安全转派**：群聊自动路由与 `@all` 自动跳过 `auth_expired` 失效成员，兜底优先交由空闲总管（`coordinator`）统筹；`running` 任务转派自动清租约、复位 `pending` 并取消旧 Run；转派回历史 `failed` 成员时复用重置为 `queued`。
 - **全链路中文与交互打磨**：`@` 提及弹窗、派任务下拉、任务看板转派、频道成员管理统一按可用度排序并展示状态点与角色徽章；消除优先级/Run 状态/步骤类型英文裸露与侧边栏错别字；群聊头部展示实时在线人数；WebSocket 修复旧连接迟到 `onclose` 竞态并支持断网/切回标签页秒连。
+- **角色卡批量应用**：角色卡新增「批量应用」可将同一角色一次写入多个直连 Muse 的 `SOUL.md` / `IDENTITY.md`，任一目标失败时自动恢复全部目标的文件、角色与身份氛围字段。
+
+### 安全登录卡零阻力闭环
+- 安全登录卡标题下显示目标站点域名；点击「在云端浏览器打开」直接复用内嵌 `CloudLoginModal`，不再裸跳新标签页。
+- 云端浏览器打开安全登录卡时通过 CDP 注入已有 Muse Cookie，免二次登录直达目标站。
+- 安全登录卡在 Muse 侧完成后标准广播 `interaction.resolved`，不再误发 `message.created` 通知。
+
+### OpenAI 兼容网关
+- `/v1/chat/completions` 对 hosted 成员启用真 SSE 流式：`httpx.AsyncClient.stream` 逐块读取上游 `chat.completion.chunk` 并立即转发，不再等完整回答后才发首字。
+- `/v1` 白名单透传 `temperature`、`top_p`、`max_tokens`、`stop`、`presence_penalty`、`frequency_penalty`、`seed`、`tools`、`tool_choice` 等标准参数；非流式与流式 hosted 路径均生效。
 
 ## 1.1.17
 

@@ -117,3 +117,38 @@ export function slashCandidatesFor(query: string | null): SlashCommand[] {
   const search = query ?? ''
   return slashCommands().filter((item) => item.cmd.slice(1).startsWith(search) || item.label.includes(search))
 }
+
+const AVATAR_TONES = [
+  'bg-[#ECEEF2] text-[#27272A] dark:bg-[#24262E] dark:text-[#E4E4E7]',
+  'bg-[#EBF2EE] text-[#1F4A37] dark:bg-[#1C2A24] dark:text-[#A7F3D0]',
+  'bg-[#F3EFE9] text-[#614223] dark:bg-[#2B241C] dark:text-[#FDE68A]',
+  'bg-[#EFECF6] text-[#433075] dark:bg-[#252033] dark:text-[#DDD6FE]',
+  'bg-[#EAF0F6] text-[#1D3E63] dark:bg-[#1C2533] dark:text-[#BFDBFE]',
+]
+
+export function avatarTone(seed: number): string {
+  return AVATAR_TONES[seed % AVATAR_TONES.length]
+}
+
+export function statusDotClass(status: AgentOut['status']): string {
+  if (status === 'working' || status === 'thinking' || status === 'discussing') return 'bg-[#2563EB] breathe'
+  if (status === 'waiting_human') return 'bg-[#F59E0B] breathe'
+  if (status === 'auth_expired') return 'bg-[#EF4444] breathe'
+  if (status === 'idle') return 'bg-[#10B981]'
+  return 'bg-[#D4D4D8]'
+}
+
+export function alertTag(a: AgentOut): string {
+  if (a.status === 'auth_expired') return i18nText("layout.0042")
+  if (a.status === 'pending_handshake') return i18nText("layout.0043")
+  if (a.transport === 'muse_direct' && a.approval_policy === 'yolo') return 'YOLO'
+  return ''
+}
+
+export function statusLabel(a: AgentOut): string {
+  if (a.status === 'offline') return i18nText("agents.0056")
+  if (a.status === 'auth_expired') return i18nText("layout.0044")
+  if (a.status === 'pending_handshake') return i18nText("layout.0045")
+  if (a.status === 'idle') return i18nText("layout.0046")
+  return agentStatusMeta(a.status).label
+}

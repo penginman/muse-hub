@@ -918,5 +918,8 @@ export default {
   "agents.0922": "连接成功 · {ms}ms",
   "agents.0923": "连接失败，请检查配置",
   "agents.0924": "请填写 Base URL",
-  "agents.0925": "请填写 Model ID"
+  "agents.0925": "请填写 Model ID",
+  "agents.0926": "OpenAI 兼容 API",
+  "agents.0927": "已配密钥",
+  "agents.0928": "未配密钥"
 } as const

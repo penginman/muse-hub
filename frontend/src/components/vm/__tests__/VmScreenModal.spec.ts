@@ -69,4 +69,20 @@ describe('VmScreenModal 切换 Agent 期间的唤醒', () => {
     await relogin!.trigger('click')
     expect(wrapper.emitted('relogin')).toHaveLength(1)
   })
+
+  it('英文会话失效提示也识别为登录态失效并渲染重新登录按钮', async () => {
+    start.mockRejectedValue(new ApiError('Muse session expired, please re-authenticate', 400))
+    const wrapper = mount(VmScreenModal, {
+      props: { agent: agent(1), directAgents: [agent(1)], ownerName: 'owner' },
+      global: { stubs: { VmHeaderBar: true, VmMobileToolbar: true, VmSideChatPane: true } },
+    })
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.text()).toContain('Muse session expired, please re-authenticate')
+    expect(wrapper.text()).toContain('Muse 账号登录态已失效')
+    const relogin = wrapper.findAll('button').find((button) => button.text().includes('去更新登录态'))
+    expect(relogin).toBeTruthy()
+    await relogin!.trigger('click')
+    expect(wrapper.emitted('relogin')).toHaveLength(1)
+  })
 })

@@ -1,10 +1,11 @@
 <script setup lang="ts">import { t as i18nText } from '@/i18n'
 
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useVisibilityPoll } from '@/composables/useVisibilityPoll'
 import { confirmDialog } from '@/composables/useConfirm'
 import { useOverlayLayer } from '@/components/layout/overlayLayer'
-import { X, ExternalLink, RefreshCw, CheckCircle2, Globe, Keyboard, RotateCcw, Trash2 } from 'lucide-vue-next'
+import { X, ExternalLink, RefreshCw, CheckCircle2, Globe, Keyboard, RotateCcw, Trash2, Eye, EyeOff } from 'lucide-vue-next'
+import { extractCredentialTargetHost } from '@/utils/credentialCard'
 import { cloudLoginApi } from '@/api/cloud-login'
 import { ApiError } from '@/api/client'
 import type { AgentOut, CloudLoginStatusOut } from '@/types/muse'
@@ -12,12 +13,15 @@ import type { AgentOut, CloudLoginStatusOut } from '@/types/muse'
 const props = defineProps<{
   agent: AgentOut | null
   mode?: 'login' | 'browse'
+  startUrl?: string
 }>()
 
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'captured', msg: string): void
 }>()
+const credentialHost = computed(() => extractCredentialTargetHost(props.startUrl))
+const maskQuickInput = ref(false)
 const dialogRoot = ref<HTMLElement | null>(null)
 useOverlayLayer({ isOpen: () => Boolean(props.agent), root: () => dialogRoot.value, dismiss: () => { void handleClose() } })
 
@@ -57,7 +61,7 @@ async function startBrowser(resetProfile = false) {
   clearPoll()
   session.value = null
   try {
-    session.value = await cloudLoginApi.start(props.agent.id, props.mode || 'login', resetProfile)
+    session.value = await cloudLoginApi.start(props.agent.id, props.mode || 'login', resetProfile, props.startUrl)
     pollActive.value = true
   } catch (err) {
     errorMsg.value = err instanceof ApiError ? err.message : i18nText("vm.0026")
@@ -90,6 +94,8 @@ async function handleClose() {
     await cloudLoginApi.stop(props.agent.id).catch(() => {})
   }
   session.value = null
+  quickInput.value = ''
+  maskQuickInput.value = false
   emit('close')
 }
 
@@ -110,11 +116,13 @@ async function handleSilentRefresh() {
 }
 
 watch(
-  () => [props.agent?.id, props.mode] as const,
+  () => [props.agent?.id, props.mode, props.startUrl] as const,
   ([id]) => {
     clearPoll()
     session.value = null
     errorMsg.value = ''
+    quickInput.value = ''
+    maskQuickInput.value = false
     if (id) startBrowser()
   },
   { immediate: true },
@@ -131,7 +139,7 @@ watch(
           </div>
           <div class="min-w-0">
             <h2 class="text-[14px] font-semibold text-[#111113] truncate">
-              {{ mode === 'browse' ? $t('vm.0030') : $t('vm.0031') }} · @{{ agent.handle }}（{{ agent.display_name }}）
+              {{ credentialHost ? $t('vm.0239', { host: credentialHost }) : (mode === 'browse' ? $t('vm.0030') : $t('vm.0031')) }} · @{{ agent.handle }}（{{ agent.display_name }}）
             </h2>
             <p class="text-[11px] text-[#8A8A93] truncate">
               {{ session?.message || $t('vm.0032') }}
@@ -186,11 +194,21 @@ watch(
         <span class="text-[#52525B] shrink-0 hidden sm:inline">{{ $t('vm.0038') }}</span>
         <input
           v-model="quickInput"
-          type="text"
+          :type="maskQuickInput ? 'password' : 'text'"
           :placeholder="$t('vm.0224')"
           class="flex-1 min-w-0 px-3 py-1.5 rounded-md border border-[#EAEAEF] bg-white text-[16px] sm:text-xs focus:outline-none focus:border-[#18181B]"
           @keydown.enter.prevent="sendQuickText(false)"
         />
+        <button
+          type="button"
+          :aria-label="maskQuickInput ? $t('vm.0241') : $t('vm.0240')"
+          :title="maskQuickInput ? $t('vm.0241') : $t('vm.0240')"
+          class="inline-flex items-center justify-center w-8 h-8 rounded-md border border-[#EAEAEF] text-[#52525B] hover:bg-[#F4F4F5] shrink-0"
+          @click="maskQuickInput = !maskQuickInput"
+        >
+          <Eye v-if="maskQuickInput" class="w-3.5 h-3.5" />
+          <EyeOff v-else class="w-3.5 h-3.5" />
+        </button>
         <button
           :disabled="sendingText || !quickInput"
           class="px-3 py-1.5 rounded-md bg-[#18181B] hover:bg-[#2A2A2E] disabled:opacity-50 text-white font-medium shrink-0"

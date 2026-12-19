@@ -72,7 +72,7 @@ def test_burn_persona_files_persists_resolved_vibe(monkeypatch):
     monkeypatch.setattr(workspace_service, "_reindex_after_write", lambda _agent: None)
     workspace_service.burn_persona_files(
         db, agent, "Alice", "designer", "做设计",
-        vibe="", write_team_rules=False, backup_before_burn=False,
+        vibe="", backup_before_burn=False,
     )
     assert agent.identity_vibe == "Imaginative, detail-driven and playful"
     assert db.commits == 1
@@ -88,6 +88,6 @@ def test_burn_persona_files_persists_explicit_vibe(monkeypatch):
     monkeypatch.setattr(workspace_service, "_reindex_after_write", lambda _agent: None)
     workspace_service.burn_persona_files(
         db, agent, "Alice", "worker", "做事",
-        vibe="温柔但坚定", write_team_rules=False, backup_before_burn=False,
+        vibe="温柔但坚定", backup_before_burn=False,
     )
     assert agent.identity_vibe == "温柔但坚定"

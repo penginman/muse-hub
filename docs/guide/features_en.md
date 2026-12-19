@@ -74,7 +74,7 @@ Muse Hub addresses these problems in one lightweight self-hosted app: multi-acco
 
 The repository contains 119 Vue components and 38 backend route modules. Beyond those six areas it includes:
 
-- **Roles and playbooks**: role library, role-card creator, Playbook steps (multi-step chains, `required_tags`, `review_mode`), and the playbook launcher.
+- **Roles and playbooks**: role library, role-card creator, `.role.md` (`muse.role/v1`) role-card import/export, Playbook steps (multi-step chains, `required_tags`, `review_mode`), and the playbook launcher.
 - **Subagents and browser tasks**: subagent status panel, remote browser tasks (lease, heartbeat, takeover, clipboard), and VM file search.
 - **Voice and avatars**: voice catalog, TTS, voice calls, voice dictation, and 3D avatar assets.
 - **Email and connectors**: mailbox three-state management, settings and owner candidates, Muse connector accounts, permissions, webhooks, and custom connectors.

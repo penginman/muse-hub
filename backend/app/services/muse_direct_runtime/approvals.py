@@ -11,6 +11,7 @@ from app.models import Agent, AgentRun, Channel, InteractionRequest, Message
 from app.models.base import utcnow
 from app.realtime.hub import manager
 from app.services import bridge_service, context_service, muse_direct_client, notification_service
+from app.services.muse_direct_runtime.credential_cards import sync_agent_credential_cards
 from app.services.muse_direct_runtime.helpers import _agent_channel, _try_auto_refresh
 from app.services.muse_direct_runtime.state import logger
 
@@ -214,17 +215,22 @@ def sync_agent_approvals(db, agent: Agent) -> list[InteractionRequest]:
     db.commit()
     return created
 
-def _sync_agent_in_thread(agent_id: int) -> tuple[bool, list[int], bool]:
+def _sync_agent_in_thread(agent_id: int) -> tuple[bool, list[int], bool, list[int]]:
     """Run blocking Sentinel poll for one agent in a worker thread with its own session."""
     with SessionLocal() as db:
         agent = db.get(Agent, agent_id)
         if agent is None:
-            return False, [], False
+            return False, [], False, []
         was_auth_expired = agent.status == "auth_expired"
         status_before = agent.status
         created = sync_agent_approvals(db, agent)
+        credential_cards, resolved_cards = sync_agent_credential_cards(db, agent)
+        created.extend(credential_cards)
         auth_changed = agent.status == "auth_expired" and not was_auth_expired
-        return auth_changed, [item.id for item in created], agent.status != status_before
+        return (
+            auth_changed, [item.id for item in created],
+            agent.status != status_before, [item.id for item in resolved_cards],
+        )
 
 async def sync_approvals_once() -> int:
     """Poll every direct agent without blocking the asyncio event loop."""
@@ -236,10 +242,12 @@ async def sync_approvals_once() -> int:
     for idx, agent_id in enumerate(agent_ids):
         if idx > 0:
             await asyncio.sleep(0.4)
-        auth_changed, created_ids, status_changed = await asyncio.to_thread(_sync_agent_in_thread, agent_id)
+        auth_changed, created_ids, status_changed, resolved_ids = await asyncio.to_thread(
+            _sync_agent_in_thread, agent_id
+        )
         if auth_changed and await _try_auto_refresh(agent_id):
             continue
-        if not auth_changed and not created_ids and not status_changed:
+        if not auth_changed and not created_ids and not status_changed and not resolved_ids:
             continue
         with SessionLocal() as db:
             agent = db.get(Agent, agent_id)
@@ -259,6 +267,15 @@ async def sync_approvals_once() -> int:
                 await manager.broadcast(interaction.channel_id, "agent.status", {
                     "agent_id": agent.id, "handle": agent.handle, "status": agent.status,
                     "current_step": agent.current_step, "progress": agent.progress,
+                })
+            for interaction_id in resolved_ids:
+                interaction = db.get(InteractionRequest, interaction_id)
+                if interaction is None:
+                    continue
+                await manager.broadcast(interaction.channel_id, "interaction.resolved", {
+                    "interaction_id": interaction.id, "status": interaction.status,
+                    "action": "continue", "agent_id": interaction.agent_id,
+                    "task_id": interaction.task_id, "decision_note": interaction.decision_note,
                 })
             count += len(created_ids)
     return count

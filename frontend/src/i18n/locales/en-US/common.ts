@@ -370,4 +370,7 @@ export default {
   "common.10470": "Exhausted",
   "common.10471": "Limited",
   "common.10472": "Metered",
+  "common.10473": "Open in cloud browser",
+  "common.10474": "Target site: {host}",
+  "common.10475": "Dismiss",
 } as const

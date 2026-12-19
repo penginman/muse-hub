@@ -2,9 +2,10 @@
 
 import { computed, ref } from 'vue'
 import {
-  ExternalLink, ShieldAlert, ShieldCheck, CheckCircle2, XCircle, Terminal, Sparkles, ChevronDown, BellRing,
+  ExternalLink, ShieldAlert, ShieldCheck, CheckCircle2, XCircle, Clock, Terminal, Sparkles, ChevronDown, BellRing,
 } from 'lucide-vue-next'
 import type { InteractionOut, TaskOut } from '@/types/muse'
+import { extractCredentialTargetHost, isCredentialCardUrl } from '@/utils/credentialCard'
 
 const props = defineProps<{
   interaction?: InteractionOut
@@ -14,12 +15,19 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'respond', payload: { id: number; action: 'approve' | 'reject' | 'continue' | 'decide'; choice_id?: string; note?: string; pin?: string }): void
+  (e: 'openCloud', payload: { agentId: number; url: string }): void
 }>()
 
 const pinInput = ref('')
 const noteInput = ref('')
 const showExtra = ref(false)
 const submitting = ref(false)
+const targetHost = computed(() => extractCredentialTargetHost(props.interaction?.action_url))
+
+function openCredentialCardInCloud() {
+  if (!props.interaction?.action_url) return
+  emit('openCloud', { agentId: props.interaction.agent_id, url: props.interaction.action_url })
+}
 
 const taskStatusMeta = computed(() => {
   const s = props.task?.status
@@ -148,6 +156,9 @@ function statusText(status: InteractionOut['status']): string {
 
     <div class="p-4 space-y-2.5 text-[13px]">
       <div class="font-semibold text-[#111113] leading-snug">{{ interaction.title }}</div>
+      <span v-if="targetHost" class="inline-flex max-w-full items-center rounded-md bg-[#F4F4F5] px-1.5 py-0.5 font-mono text-[11px] text-[#52525B]">
+        <span class="truncate">{{ $t('common.10474', { host: targetHost }) }}</span>
+      </span>
       <p v-if="parsedDetails.lead" class="text-[#52525B] whitespace-pre-wrap leading-relaxed text-xs">
         {{ parsedDetails.lead }}
       </p>
@@ -166,6 +177,12 @@ function statusText(status: InteractionOut['status']): string {
         <span>{{ $t('common.0021') }}</span>
         <ExternalLink class="w-3 h-3" />
       </a>
+      <button
+        v-if="interaction.kind === 'external_action' && isCredentialCardUrl(interaction.action_url)"
+        type="button"
+        class="ml-3 inline-flex items-center gap-1 text-xs text-[#2563EB] hover:underline"
+        @click="openCredentialCardInCloud"
+      >{{ $t('common.10473') }}</button>
 
       <template v-if="interaction.status === 'pending'">
         <div v-if="interaction.kind === 'muse_native_approval'" class="flex flex-wrap items-center gap-2 pt-1 text-xs">
@@ -210,12 +227,17 @@ function statusText(status: InteractionOut['status']): string {
           </button>
         </div>
 
-        <div v-else class="pt-1 text-xs">
+        <div v-else class="flex flex-wrap items-center gap-2 pt-1 text-xs">
           <button
             :disabled="submitting"
             class="h-8 px-3.5 rounded-xl bg-[#18181B] hover:bg-[#27272A] text-white font-medium whitespace-nowrap transition disabled:opacity-50 disabled:cursor-not-allowed pressable"
             @click="submitDecision('continue')"
           >{{ $t('common.0026') }}</button>
+          <button
+            :disabled="submitting"
+            class="h-8 px-3.5 rounded-xl border border-[#E4E4E8] text-[#6E6E77] hover:text-[#DC2626] hover:border-[#FCA5A5] whitespace-nowrap transition disabled:opacity-50 disabled:cursor-not-allowed pressable"
+            @click="submitDecision('reject')"
+          >{{ $t('common.10475') }}</button>
         </div>
 
         <div v-if="showExtra" class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
@@ -239,9 +261,16 @@ function statusText(status: InteractionOut['status']): string {
       <div
         v-else
         class="rounded-lg px-2.5 py-1.5 text-xs flex items-center gap-1.5"
-        :class="interaction.status === 'rejected' ? 'bg-[#FEECEB] text-[#CF1322]' : 'bg-[#E8F8E5] text-[#237804]'"
+        :class="
+          interaction.status === 'rejected'
+            ? 'bg-[#FEECEB] text-[#CF1322]'
+            : interaction.status === 'expired'
+              ? 'bg-[#F4F4F5] text-[#52525B]'
+              : 'bg-[#E8F8E5] text-[#237804]'
+        "
       >
         <XCircle v-if="interaction.status === 'rejected'" class="w-3.5 h-3.5 shrink-0" />
+        <Clock v-else-if="interaction.status === 'expired'" class="w-3.5 h-3.5 shrink-0" />
         <CheckCircle2 v-else class="w-3.5 h-3.5 shrink-0" />
         <span class="font-medium">
           {{ interaction.resolved_by || $t('common.0027') }} · {{ statusText(interaction.status) }}

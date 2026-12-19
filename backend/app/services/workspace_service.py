@@ -172,8 +172,6 @@ def burn_persona_files(
             fut.result()
     agent.role = clean_role
     agent.identity_vibe = final_vibe
-    if clean_prompt:
-        agent.system_prompt = clean_prompt
     agent.persona_synced_at = utcnow()
     db.commit()
     _reindex_after_write(agent)

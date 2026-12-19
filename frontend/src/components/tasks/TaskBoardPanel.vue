@@ -1,6 +1,6 @@
 <script setup lang="ts">import { t as i18nText } from '@/i18n'
 
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Archive, Ban, ChevronDown, ChevronRight, Plus } from 'lucide-vue-next'
 import { taskApi } from '@/api/tasks'
 import TaskContractCard from './TaskContractCard.vue'
@@ -57,10 +57,19 @@ function hubStatusText(t: TaskOut): string {
   return map[t.status] || t.status
 }
 function toggleTask(taskId: number) {
-  if (expandedTaskId.value === taskId) { expandedTaskId.value = null; return }
-  expandedTaskId.value = taskId
+  expandedTaskId.value = expandedTaskId.value === taskId ? null : taskId
+}
+const expandedSummary = computed(() => {
+  const t = props.tasks.find((x) => x.id === expandedTaskId.value)
+  return t ? `${t.id}:${t.status}:${t.progress}:${t.updated_at}` : ''
+})
+function loadTaskDetail(taskId: number) {
   taskApi.detail(taskId).then((d) => { taskDetails.value[taskId] = d }).catch(() => {})
 }
+watch(expandedSummary, (summary) => {
+  if (!summary || expandedTaskId.value === null) return
+  loadTaskDetail(expandedTaskId.value)
+})
 function agentHandle(id: number | null): string {
   return id ? `@${props.agents.find((a) => a.id === id)?.handle || id}` : i18nText("tasks.0042")
 }
@@ -78,6 +87,7 @@ async function reviewTask(taskId: number, payload: { action: 'approve' | 'reject
     await taskApi.review(taskId, { action: payload.action, note: payload.note })
     taskDetails.value[taskId] = await taskApi.detail(taskId)
     emit('toast', { text: payload.action === 'approve' ? i18nText("tasks.0340", { 0: taskId }) : i18nText("tasks.0341", { 0: taskId }), tone: 'success' })
+    emit('taskChanged')
   } catch (error) {
     emit('toast', { text: error instanceof Error ? error.message : i18nText("tasks.0342"), tone: 'error' })
   } finally {
@@ -91,6 +101,7 @@ async function requeueTask(task: TaskOut) {
     await taskApi.requeue(task.id, {})
     taskDetails.value[task.id] = await taskApi.detail(task.id)
     emit('toast', { text: i18nText("tasks.0343", { 0: task.id }), tone: 'success' })
+    emit('taskChanged')
   } catch (error) {
     emit('toast', { text: error instanceof Error ? error.message : i18nText("tasks.0344"), tone: 'error' })
   } finally {
@@ -150,8 +161,8 @@ function reassignTask(taskId: number, event: Event) {
         </div>
         <TaskEventTimeline v-if="taskDetails[t.id]?.events?.length" :events="taskDetails[t.id]?.events || []" />
         <div class="flex items-center gap-1.5 pt-1">
-          <select class="flex-1 min-h-[40px] sm:min-h-0 text-[16px] sm:text-[11px] border border-[#EAEAEF] rounded-lg px-1.5 py-1 bg-white text-[#111113] disabled:opacity-50 disabled:cursor-not-allowed" :disabled="pending === `reassign-${t.id}`" @change="reassignTask(t.id, $event)">
-            <option value="" disabled selected>{{ $t('tasks.0349') }}</option>
+          <select class="flex-1 min-h-[40px] sm:min-h-0 text-[16px] sm:text-[11px] border border-[#EAEAEF] rounded-lg px-1.5 py-1 bg-white text-[#111113] disabled:opacity-50 disabled:cursor-not-allowed" value="" :disabled="pending === `reassign-${t.id}`" @change="reassignTask(t.id, $event)">
+            <option :value="''" disabled selected>{{ $t('tasks.0349') }}</option>
             <option v-for="a in assignableAgents" :key="a.id" :value="a.id" :disabled="a.id === t.assignee_agent_id || agentStatusMeta(a.status).unavailable">{{ formatAgentOption(a) }}</option>
           </select>
           <button :title="$t('common.7651')" class="min-h-[40px] px-2 rounded-lg border border-[#EAEAEF] text-[#52525B] hover:text-[#111113] hover:border-[#C7C7D1] flex items-center gap-1 shrink-0 disabled:opacity-50 disabled:cursor-not-allowed" :disabled="pending === `cancel-${t.id}`" @click="cancelTask(t.id)"><Ban class="w-3 h-3" />{{ pending === `cancel-${t.id}` ? $t('tasks.0350') : $t('agents.0048') }}</button>

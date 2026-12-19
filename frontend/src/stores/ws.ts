@@ -12,6 +12,7 @@ type EventListener = (ev: WsChannelEvent) => void
 
 export const useWsStore = defineStore('ws', () => {
   const connected = ref(false)
+  const reconnecting = ref(false)
   let socket: WebSocket | null = null
   let reconnectTimer: number | null = null
   let pingTimer: number | null = null
@@ -22,6 +23,23 @@ export const useWsStore = defineStore('ws', () => {
   const reconnectListeners = new Set<() => void>()
   let hasConnectedOnce = false
   let listenersBound = false
+  let reconnectNoticeTimer: number | null = null
+
+  function clearReconnectNotice() {
+    if (reconnectNoticeTimer !== null) {
+      window.clearTimeout(reconnectNoticeTimer)
+      reconnectNoticeTimer = null
+    }
+    reconnecting.value = false
+  }
+
+  function scheduleReconnectNotice() {
+    if (!hasConnectedOnce || connected.value || reconnectNoticeTimer !== null) return
+    reconnectNoticeTimer = window.setTimeout(() => {
+      reconnectNoticeTimer = null
+      reconnecting.value = hasConnectedOnce && !connected.value
+    }, 2500)
+  }
 
   function reconnectNow() {
     if (!activeToken || connected.value) return
@@ -100,6 +118,7 @@ export const useWsStore = defineStore('ws', () => {
 
     ws.onopen = () => {
       if (socket !== ws) return
+      clearReconnectNotice()
       connected.value = true
       backoffMs = 1000
       for (const chId of subscribedChannels) {
@@ -132,14 +151,19 @@ export const useWsStore = defineStore('ws', () => {
       connected.value = false
       clearTimers()
       socket = null
-      if (!activeToken || evt.code === 4401 || evt.code === 4403) return
+      if (!activeToken || evt.code === 4401 || evt.code === 4403) {
+        clearReconnectNotice()
+        return
+      }
       const delay = backoffMs
       backoffMs = Math.min(backoffMs * 2, 30000)
       reconnectTimer = window.setTimeout(() => connect(activeToken), delay)
+      scheduleReconnectNotice()
     }
   }
 
   function disconnect(clearToken = true) {
+    clearReconnectNotice()
     if (clearToken) {
       activeToken = ''
       subscribedChannels.clear()
@@ -153,5 +177,5 @@ export const useWsStore = defineStore('ws', () => {
     }
   }
 
-  return { connected, connect, disconnect, subscribe, syncSubscriptions, onEvent, onReconnect }
+  return { connected, reconnecting, reconnectNow, connect, disconnect, subscribe, syncSubscriptions, onEvent, onReconnect }
 })

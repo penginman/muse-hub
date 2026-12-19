@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { authApi } from '@/api/auth'
 import { getStoredToken, setStoredToken, setUnauthorizedHandler } from '@/api/client'
+import { clearAgentAvatarCache } from '@/composables/useAgentAvatars'
 import type { UserOut } from '@/types/muse'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -16,6 +17,8 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   setUnauthorizedHandler(() => {
+    sessionStorage.setItem('muse-auth-notice', 'expired')
+    clearAgentAvatarCache()
     logout()
   })
 

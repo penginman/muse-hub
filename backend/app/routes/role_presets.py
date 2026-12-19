@@ -7,11 +7,21 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
-from app.core.exceptions import ConflictError, NotFoundError
+from app.core.exceptions import AppError, ConflictError, NotFoundError
 from app.models import RolePreset
 from app.routes.deps import require_admin
 from app.schemas.common import Data, DeletedOut, Page
-from app.schemas.role_preset import RolePresetCreate, RolePresetOut, RolePresetUpdate
+from app.schemas.role_preset import (
+    ROLE_MD_SCHEMA,
+    RolePresetApplyRequest,
+    RolePresetCreate,
+    RolePresetImport,
+    RolePresetMdOut,
+    RolePresetOut,
+    RolePresetUpdate,
+)
+from app.services import role_apply_service
+from app.services.role_md_service import RoleMdError, export_role_md, parse_role_md
 
 router = APIRouter(prefix="/api/role-presets", tags=["role-presets"], dependencies=[Depends(require_admin)])
 
@@ -57,6 +67,33 @@ def create_preset(payload: RolePresetCreate, db: Session = Depends(get_db)) -> d
     db.commit()
     db.refresh(preset)
     return {"data": RolePresetOut.model_validate(preset)}
+
+
+@router.post("/import", response_model=Data[RolePresetOut], status_code=201)
+def import_preset(payload: RolePresetImport, db: Session = Depends(get_db)) -> dict:
+    """Create a role card from a .role.md document."""
+    try:
+        parsed = parse_role_md(payload.markdown)
+    except RoleMdError as exc:
+        raise AppError(str(exc)) from exc
+    return create_preset(parsed, db)
+
+
+@router.post("/apply", response_model=Data[dict])
+def apply_preset(payload: RolePresetApplyRequest, db: Session = Depends(get_db)) -> dict:
+    """Apply one role card to multiple direct Muse agents, with rollback."""
+    return {"data": role_apply_service.apply_role_to_agents(
+        db, payload.agent_ids, label=payload.label, role=payload.role,
+        prompt=payload.prompt, tagline=payload.tagline, vibe=payload.vibe,
+        backup_before_burn=payload.backup_before_burn,
+    )}
+
+
+@router.get("/{preset_id}/export", response_model=Data[RolePresetMdOut])
+def export_preset(preset_id: int, db: Session = Depends(get_db)) -> dict:
+    """Export a role card as a portable .role.md document."""
+    preset = _get_preset(db, preset_id)
+    return {"data": {"schema": ROLE_MD_SCHEMA, "filename": f"{preset.key}.role.md", "content": export_role_md(preset)}}
 
 
 @router.put("/{preset_id}", response_model=Data[RolePresetOut])

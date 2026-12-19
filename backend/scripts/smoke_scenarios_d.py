@@ -8,7 +8,7 @@ from smoke_support import Skipped, require
 
 
 def check_persona(smoke) -> str:
-    """Burn three persona files, verify slim preview and USER/AGENTS sync backups."""
+    """Burn SOUL/IDENTITY, verify slim preview and USER/AGENTS sync backups."""
     if not smoke.local:
         raise Skipped("persona burn needs a local DB and VM stub")
     from app.services import workspace_service
@@ -20,7 +20,7 @@ def check_persona(smoke) -> str:
     try:
         burned = smoke.request("POST", f"/api/agents/{agent['id']}/burn-persona", json={
             "label": "冒烟角色", "role": "worker", "tagline": "只做冒烟",
-            "prompt": "你负责端到端冒烟验证。", "write_team_rules": True, "backup_before_burn": True,
+            "prompt": "你负责端到端冒烟验证。", "backup_before_burn": True,
         })
         preview = smoke.request("GET", f"/api/agents/{agent['id']}/prompt-preview?channel_id={channel_id}")
         synced = smoke.request("POST", "/api/agents/sync-user-profile", json={
@@ -33,13 +33,13 @@ def check_persona(smoke) -> str:
         })
     finally:
         _restore(workspace_service, originals)
-    require({"SOUL.md", "IDENTITY.md", "AGENTS.md"} <= set(burned["written_files"]), "persona files incomplete")
+    require(set(burned["written_files"]) == {"SOUL.md", "IDENTITY.md"}, "persona files incomplete")
     require("【你的专属职责】" not in preview["prompt"], "preview still inlines full persona")
     require(synced["synced_agent_ids"] == [agent["id"]], "AGENTS.md sync target mismatch")
     require(synced["backups"], "AGENTS.md sync did not back up")
     require(user_md["synced_agent_ids"] == [agent["id"]], "USER.md sync failed")
     require(any(name.startswith("AGENTS.md.") for name, _sub, _data in state["backups"]), "missing AGENTS backup")
-    return "3 persona files, slim preview, USER.md/AGENTS.md sync + backup"
+    return "2 persona files, slim preview, USER.md/AGENTS.md sync + backup"
 
 
 def check_side_chat(smoke) -> str:

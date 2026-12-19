@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "Muse Hub"
-    app_version: str = "1.1.18"
+    app_version: str = "1.1.18+pengin.1"
     environment: str = "development"
     debug: bool = False
     log_level: str = "INFO"
@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     admin_username: str = Field(default="admin", min_length=1, max_length=64)
     admin_password: str = Field(min_length=8, max_length=128)
     enable_passwordless_login: bool = False
+    # CDP cookie seeding into cloud Chromium expands the credential
+    # surface, so the fork keeps it off until explicitly enabled.
+    # Env: ENABLE_CDP_COOKIE_INJECTION.
+    enable_cdp_cookie_injection: bool = False
 
     db_path: str = "./data/muse.db"
     db_pool_size: int = Field(default=10, ge=1, le=100)

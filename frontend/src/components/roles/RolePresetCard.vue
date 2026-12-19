@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Check, ChevronDown, Copy, Trash2 } from 'lucide-vue-next'
+import { Check, ChevronDown, Copy, Download, Trash2, UsersRound } from 'lucide-vue-next'
 import { roleMeta } from '@/constants/workflowIcons'
 import type { RolePreset } from '@/constants/rolePresets'
 import type { AgentOut } from '@/types/muse'
 import { agentRoleTags, normalizeRoleTag } from './rolePlaybookCoverage'
+import { downloadRoleMarkdown } from '@/utils/roleMd'
+import RoleBulkApplyModal from './RoleBulkApplyModal.vue'
 
 const props = defineProps<{ preset: RolePreset; agents: AgentOut[]; selectedId: number; applying: boolean }>()
 const emit = defineEmits<{
@@ -15,6 +17,7 @@ const emit = defineEmits<{
 }>()
 
 const expanded = ref(false)
+const bulkOpen = ref(false)
 const meta = computed(() => roleMeta(props.preset.role))
 const members = computed(() => props.agents.filter((a) => agentRoleTags(a).includes(normalizeRoleTag(props.preset.role))).length)
 </script>
@@ -34,6 +37,7 @@ const members = computed(() => props.agents.filter((a) => agentRoleTags(a).inclu
         </div>
       </div>
       <div class="flex items-center shrink-0 -mr-1.5">
+        <button type="button" :title="$t('roles.0242')" :aria-label="$t('roles.0242')" class="w-10 h-10 sm:w-8 sm:h-8 rounded-lg pressable text-[#8A8A93] hover:text-[#111113] hover:bg-[#F4F4F5] flex items-center justify-center" @click="downloadRoleMarkdown(preset)"><Download class="w-3.5 h-3.5" /></button>
         <button type="button" :title="$t('common.5713')" :aria-label="$t('common.5713')" class="w-10 h-10 sm:w-8 sm:h-8 rounded-lg pressable text-[#8A8A93] hover:text-[#111113] hover:bg-[#F4F4F5] flex items-center justify-center" @click="emit('clone')"><Copy class="w-3.5 h-3.5" /></button>
         <button v-if="preset.custom" type="button" :title="$t('common.5819')" :aria-label="$t('common.5819')" class="w-10 h-10 sm:w-8 sm:h-8 rounded-lg pressable text-[#8A8A93] hover:text-red-600 hover:bg-[#FFF1F0] flex items-center justify-center" @click="emit('remove')"><Trash2 class="w-3.5 h-3.5" /></button>
       </div>
@@ -60,6 +64,7 @@ const members = computed(() => props.agents.filter((a) => agentRoleTags(a).inclu
     </div>
 
     <footer class="px-4 py-3 border-t border-[#EAEAEF] bg-white flex items-center gap-2 text-xs">
+      <button type="button" data-testid="bulk-apply-preset" :title="$t('roles.0248')" :aria-label="$t('roles.0248')" class="h-11 sm:h-10 w-11 sm:w-10 rounded-xl border border-[#E4E4E8] bg-white text-[#52525B] hover:text-[#111113] flex items-center justify-center shrink-0 pressable" @click="bulkOpen = true"><UsersRound class="w-4 h-4" /></button>
       <select :value="selectedId" :aria-label="$t('common.5926')" class="flex-1 min-w-0 h-11 sm:h-10 px-2.5 rounded-xl border border-[#E4E4E8] bg-white text-[#111113] text-[16px] sm:text-xs outline-none focus:border-[#C7C7D1]" @change="emit('select', Number(($event.target as HTMLSelectElement).value))">
         <option v-if="agents.length === 0" :value="0">{{ $t('roles.0220') }}</option>
         <option v-for="a in agents" :key="a.id" :value="a.id">{{ a.display_name }} (@{{ a.handle }})</option>
@@ -68,5 +73,6 @@ const members = computed(() => props.agents.filter((a) => agentRoleTags(a).inclu
         <Check class="w-3.5 h-3.5" />{{ applying ? $t('roles.0221') : $t('roles.0222') }}
       </button>
     </footer>
+    <RoleBulkApplyModal v-if="bulkOpen" :preset="preset" :agents="agents" @close="bulkOpen = false" />
   </article>
 </template>

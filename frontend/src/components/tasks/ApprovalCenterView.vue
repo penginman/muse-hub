@@ -15,6 +15,7 @@ type RespondPayload = { id: number; action: 'approve' | 'reject' | 'continue' | 
 const props = defineProps<{ interactions: InteractionOut[]; channels: ChannelOut[]; agents: AgentOut[] }>()
 const emit = defineEmits<{
   (e: 'respond', payload: RespondPayload): void
+  (e: 'openCloud', payload: { agentId: number; url: string }): void
   (e: 'jumpChannel', channelId: number): void
   (e: 'openVm', agent: AgentOut): void
   (e: 'refresh'): void
@@ -23,6 +24,7 @@ const emit = defineEmits<{
 
 type QueueView = 'pending' | 'history'
 type HistoryFilter = 'all' | 'approved' | 'rejected' | 'expired'
+type KindFilter = 'all' | 'muse_native_approval' | 'external_action' | 'approval'
 type EditTarget = { agentId: number; approvalId: string; title: string; interactionId: number }
 const historyOptions: Array<{ key: HistoryFilter; label: string }> = [
   { key: 'all', label: i18nText("agents.0104") },
@@ -30,11 +32,18 @@ const historyOptions: Array<{ key: HistoryFilter; label: string }> = [
   { key: 'rejected', label: i18nText("tasks.0070") },
   { key: 'expired', label: i18nText("common.0014") },
 ]
+const kindOptions: Array<{ key: KindFilter; label: string }> = [
+  { key: 'all', label: i18nText("tasks.0405") },
+  { key: 'muse_native_approval', label: i18nText("tasks.0073") },
+  { key: 'external_action', label: i18nText("tasks.0072") },
+  { key: 'approval', label: i18nText("tasks.0071") },
+]
 const editTarget = ref<EditTarget | null>(null)
 const localNote = ref<Record<number, string>>({})
 const view = ref<QueueView>('pending')
 const historyFilter = ref<HistoryFilter>('all')
 const channelFilter = ref<number>(0)
+const kindFilter = ref<KindFilter>('all')
 const centerTab = ref<'interactions' | 'soul'>('interactions')
 const busyId = ref<number | null>(null)
 const rowError = ref<Record<number, string>>({})
@@ -45,18 +54,19 @@ const kindLabels: Record<InteractionOut['kind'], string> = {
 }
 
 const scoped = computed(() => props.interactions.filter((i) => !channelFilter.value || i.channel_id === channelFilter.value))
+const kindScoped = computed(() => kindFilter.value === 'all' ? scoped.value : scoped.value.filter((i) => i.kind === kindFilter.value))
 const pendingCount = computed(() => scoped.value.filter((i) => i.status === 'pending').length)
 const historyCount = computed(() => scoped.value.filter((i) => i.status !== 'pending').length)
 const filtered = computed(() => {
-  if (view.value === 'pending') return scoped.value.filter((i) => i.status === 'pending')
-  const history = scoped.value.filter((i) => i.status !== 'pending')
+  if (view.value === 'pending') return kindScoped.value.filter((i) => i.status === 'pending')
+  const history = kindScoped.value.filter((i) => i.status !== 'pending')
   if (historyFilter.value === 'all') return history
   if (historyFilter.value === 'approved') return history.filter((i) => i.status === 'approved' || i.status === 'continued')
   if (historyFilter.value === 'rejected') return history.filter((i) => i.status === 'rejected')
   return history.filter((i) => i.status === 'expired')
 })
 const pager = useClientPager(filtered, 20)
-watch([view, historyFilter, channelFilter], () => pager.reset())
+watch([view, historyFilter, channelFilter, kindFilter], () => pager.reset())
 
 function channelName(id: number): string {
   return props.channels.find((c) => c.id === id)?.name || i18nText("tasks.0041", { 0: id })
@@ -149,6 +159,9 @@ function onApprovalSaved(result: { approved: boolean; saved: boolean; agentId: n
                 <span>{{ $t('tasks.0087') }}</span><span class="text-[10px] tabular-nums text-[#8A8A93]">{{ historyCount }}</span>
               </button>
             </div>
+            <select v-model="kindFilter" :aria-label="$t('tasks.0406')" class="h-8 px-2 rounded-lg border border-[#EAEAEF] bg-white text-[16px] sm:text-xs text-[#52525B] outline-none focus:border-[#C7C7D1]">
+              <option v-for="opt in kindOptions" :key="opt.key" :value="opt.key">{{ opt.label }}</option>
+            </select>
             <div v-if="view === 'history'" class="flex items-center gap-1 overflow-x-auto no-scrollbar" role="group" :aria-label="$t('common.6818')">
               <button v-for="opt in historyOptions" :key="opt.key" type="button" class="h-8 px-2.5 rounded-lg border whitespace-nowrap text-[11px]" :class="historyFilter === opt.key ? 'border-[#18181B] text-[#111113] bg-white' : 'border-transparent text-[#8A8A93] hover:text-[#111113]'" @click="historyFilter = opt.key">{{ opt.label }}</button>
             </div>
@@ -179,7 +192,7 @@ function onApprovalSaved(result: { approved: boolean; saved: boolean; agentId: n
                 </div>
               </div>
               <div class="relative">
-                <FeishuCard :interaction="item" :class="busyId === item.id ? 'pointer-events-none opacity-50' : ''" @respond="respondNow(item, $event)" />
+                <FeishuCard :interaction="item" :class="busyId === item.id ? 'pointer-events-none opacity-50' : ''" @respond="respondNow(item, $event)" @open-cloud="emit('openCloud', $event)" />
                 <div v-if="busyId === item.id" class="absolute inset-0 z-10 flex items-center justify-center gap-1.5 rounded-2xl bg-white/80">
                   <Loader2 class="w-4 h-4 animate-spin text-[#52525B]" /><span class="text-xs text-[#52525B]">{{ $t('tasks.0098') }}</span>
                 </div>

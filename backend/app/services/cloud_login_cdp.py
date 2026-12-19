@@ -83,6 +83,67 @@ async def _cdp_call(ws_url: str, method: str) -> list[dict]:
     return []
 
 
+def _parse_cookie_header(cookie_header: str) -> list[tuple[str, str]]:
+    """Parse a Cookie header into unique name/value pairs, keeping the last value."""
+    pairs: dict[str, str] = {}
+    for part in (cookie_header or "").split(";"):
+        name, sep, value = part.partition("=")
+        name, value = name.strip(), value.strip()
+        if sep and name and value:
+            pairs[name] = value
+    return list(pairs.items())
+
+
+async def _cdp_send(ws_url: str, method: str, params: dict | None = None) -> dict:
+    """Send one CDP command and return its response payload."""
+    async with websockets.connect(ws_url, open_timeout=3, close_timeout=2, max_size=4_000_000) as ws:
+        await ws.send(json.dumps({"id": 1, "method": method, "params": params or {}}))
+        for _ in range(10):
+            raw = await asyncio.wait_for(ws.recv(), timeout=3)
+            data = json.loads(raw)
+            if data.get("id") == 1:
+                return data
+    return {}
+
+
+async def inject_cdp_muse_cookies(cdp_port: int, cookie_header: str, target_url: str | None = None) -> bool:
+    """Inject Muse cookies into a fresh cloud Chromium, then open the credential target."""
+    if not settings.enable_cdp_cookie_injection:
+        logger.info("CDP cookie injection disabled (ENABLE_CDP_COOKIE_INJECTION=false); skipping")
+        return False
+    pairs = _parse_cookie_header(cookie_header)
+    if not pairs:
+        return False
+    try:
+        ws_url = ""
+        async with httpx.AsyncClient(timeout=1.5) as client:
+            for _ in range(6):
+                try:
+                    pages = (await client.get(f"http://127.0.0.1:{cdp_port}/json/list")).json()
+                    page = next((p for p in pages if isinstance(p, dict) and p.get("type") == "page"
+                                 and p.get("webSocketDebuggerUrl")), None)
+                    if page is not None:
+                        ws_url = str(page["webSocketDebuggerUrl"])
+                        break
+                except Exception:  # noqa: BLE001
+                    pass
+                await asyncio.sleep(0.3)
+        if not ws_url:
+            return False
+        cookies = [
+            {"name": name, "value": value, "url": url, "secure": True}
+            for url in ("https://muse.ai", "https://agent.meta.ai")
+            for name, value in pairs
+        ]
+        await _cdp_send(ws_url, "Network.setCookies", {"cookies": cookies})
+        if target_url:
+            await _cdp_send(ws_url, "Page.navigate", {"url": target_url})
+        return True
+    except Exception as error:  # noqa: BLE001
+        logger.warning("CDP Muse cookie injection failed for port %s: %s", cdp_port, type(error).__name__)
+        return False
+
+
 async def fetch_cdp_muse_cookies(cdp_port: int) -> str | None:
     """Read HttpOnly muse.ai cookies from a running Chromium CDP endpoint."""
     async with httpx.AsyncClient(timeout=3.0) as client:

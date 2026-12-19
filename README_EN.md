@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/desktop-workspace.png" alt="Muse Hub three-column workspace: group chat, agent fleet, and task board" width="960" />
+  <img src="docs/screenshots/demo-tour.gif" alt="Muse Hub product tour: group chat, shared task board, live VM takeover, and agent fleet" width="960" />
 </p>
 
 **Muse Hub** is a lightweight, self-hosted command center for running multiple AI agents together in a Slack/Feishu-style workspace. Connect multiple **Meta Muse** agents (or external MCP / OpenAI-compatible agents), assign roles, coordinate them in group chats and a shared task board, watch their live VM browsers in real time, and take over with one click whenever a CAPTCHA or login wall appears.
@@ -67,6 +67,25 @@ Open **`http://<your-server>:8910`**, sign in, and go to **Fleet → Add Agent**
 - **Native SOUL & Three-Tier Memory**: Direct editing and fleet-wide sync of `SOUL.md`, `IDENTITY.md`, `AGENTS.md`, `USER.md`, and `MEMORY.md`, plus channel pinned memory (Tier 1), compressed summaries (Tier 2), and sliding context (Tier 3).
 - **Security, Approvals & Integrations**: Ephemeral secret delivery, Sentinel approval / YOLO policy per agent, OpenAI-compatible `/v1` gateway, MCP bridge, scheduled jobs, and Feishu / WeCom / Bark / generic Webhook alerts.
 - **Mobile-Ready & Fast**: Responsive mobile layout (`100dvh`), dark/light/system themes, WebSocket auto-reconnect on network recovery, and full English / Chinese localization.
+
+---
+
+## Architecture at a glance
+
+```mermaid
+flowchart LR
+  UI[Browser / Mobile] --> API[FastAPI REST + WebSocket]
+  API --> CHAT[Group-chat router]
+  API --> TASK[Task board & scheduler]
+  API --> MEM[SOUL / three-tier memory]
+  API --> VM[Live VM takeover]
+  CHAT --> ADAPTER[Muse · MCP · OpenAI-compatible]
+  TASK --> ADAPTER
+  MEM --> ADAPTER
+  API --> DB[(SQLite)]
+```
+
+One container, one port (`8910`), one SQLite file. The built-in adapter layer connects Muse, MCP, and OpenAI-compatible models.
 
 ---
 

@@ -5,6 +5,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+ROLE_MD_SCHEMA = "muse.role/v1"
+
 
 def _clean_tags(value) -> list[str]:
     """Accept a JSON string, comma string or list and return short strings."""
@@ -75,3 +77,33 @@ class RolePresetOut(BaseModel):
     accent: str
     prompt: str
     created_at: datetime
+
+
+class RolePresetImport(BaseModel):
+    """Request body for importing a .role.md document."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    markdown: str = Field(min_length=1, max_length=60000)
+
+
+class RolePresetApplyRequest(BaseModel):
+    """Apply one role card to several direct Muse agents."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent_ids: list[int] = Field(min_length=1, max_length=50)
+    label: str = Field(min_length=1, max_length=64)
+    role: str = Field(default="member", min_length=1, max_length=32)
+    tagline: str = Field(default="", max_length=255)
+    prompt: str = Field(default="", max_length=20000)
+    vibe: str = Field(default="", max_length=120)
+    backup_before_burn: bool = True
+
+
+class RolePresetMdOut(BaseModel):
+    """Exported .role.md document plus its download filename."""
+
+    schema_: str = Field(default=ROLE_MD_SCHEMA, serialization_alias="schema")
+    filename: str
+    content: str

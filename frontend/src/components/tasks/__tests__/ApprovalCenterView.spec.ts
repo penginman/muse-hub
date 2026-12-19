@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { defineComponent } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import ApprovalCenterView from '@/components/tasks/ApprovalCenterView.vue'
+import { t } from '@/i18n'
 import type { InteractionOut } from '@/types/interactions'
 
 const respond = vi.fn()
@@ -90,5 +91,22 @@ describe('ApprovalCenterView 行级防连点与失败恢复', () => {
     expect(wrapper.emitted('refresh')?.length).toBe(1)
     expect(wrapper.emitted('toast')?.[0]?.[0]).toMatchObject({ tone: 'success' })
     expect(wrapper.text()).toContain('审批决策已提交')
+  })
+
+  it('filters pending cards by approval kind', async () => {
+    const external = { ...pendingInteraction, id: 12, kind: 'external_action' as const, title: '安全登录卡 A' }
+    const native = { ...pendingInteraction, id: 13, kind: 'muse_native_approval' as const, title: '原生审批 B' }
+    const wrapper = mount(ApprovalCenterView, {
+      props: { interactions: [pendingInteraction, external, native], channels: [], agents: [] },
+      global: { stubs: { FeishuCard: FeishuCardStub } },
+    })
+    expect(wrapper.text()).toContain('发布上线')
+
+    const select = wrapper.find(`select[aria-label="${t('tasks.0406')}"]`)
+    await select.setValue('external_action')
+
+    expect(wrapper.text()).toContain('安全登录卡 A')
+    expect(wrapper.text()).not.toContain('发布上线')
+    expect(wrapper.text()).not.toContain('原生审批 B')
   })
 })

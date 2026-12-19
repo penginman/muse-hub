@@ -208,10 +208,11 @@ def test_burn_persona_files_no_longer_installs_hubctl(monkeypatch):
     )
     result = workspace_service.burn_persona_files(
         db, agent, "Alice", "worker", "do work",
-        write_team_rules=False, backup_before_burn=False,
+        backup_before_burn=False,
     )
     assert result["hubctl_installed"] is False
-    assert set(written) == {"SOUL.md", "IDENTITY.md"}
+    # Fork divergence: burn-persona still writes AGENTS.md team rules.
+    assert set(written) == {"SOUL.md", "IDENTITY.md", "AGENTS.md"}
     assert db.commits == 1
 
 
@@ -229,7 +230,7 @@ def test_burn_persona_files_survives_hubctl_failure(monkeypatch):
     monkeypatch.setattr(hubctl_service, "install_hubctl_to_vm", boom)
     result = workspace_service.burn_persona_files(
         db, agent, "Alice", "worker", "do work",
-        write_team_rules=False, backup_before_burn=False,
+        backup_before_burn=False,
     )
     assert result["hubctl_installed"] is False
     assert db.commits == 1

@@ -4,9 +4,9 @@ import type {
 } from '@/types/muse'
 
 export const cloudLoginApi = {
-  start: (agentId: number, mode: 'login' | 'browse' = 'login', resetProfile = false) =>
+  start: (agentId: number, mode: 'login' | 'browse' = 'login', resetProfile = false, startUrl?: string) =>
     apiRequest<CloudLoginStatusOut>(
-      `/api/agents/${agentId}/cloud-login/start?mode=${mode}&reset_profile=${resetProfile ? 'true' : 'false'}`,
+      `/api/agents/${agentId}/cloud-login/start?mode=${mode}&reset_profile=${resetProfile ? 'true' : 'false'}${startUrl ? `&url=${encodeURIComponent(startUrl)}` : ''}`,
       { method: 'POST' },
     ),
   status: (agentId: number) =>

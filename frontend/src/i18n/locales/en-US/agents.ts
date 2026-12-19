@@ -918,5 +918,8 @@ export default {
   "agents.0922": "Connected · {ms}ms",
   "agents.0923": "Connection failed. Check the settings.",
   "agents.0924": "Please enter a Base URL",
-  "agents.0925": "Please enter a Model ID"
+  "agents.0925": "Please enter a Model ID",
+  "agents.0926": "OpenAI-Compatible API",
+  "agents.0927": "Key Saved",
+  "agents.0928": "No Key"
 } as const

@@ -20,7 +20,7 @@ const dictationAgentId = computed(
   () => props.channelMembers.find((m) => m.transport === 'muse_direct')?.id ?? 0,
 )
 const emit = defineEmits<{
-  (e: 'send', payload: { content: string; mode: 'chat' | 'discuss'; attachmentIds: string[] }): void
+  (e: 'send', payload: { content: string; mode: 'chat' | 'discuss'; attachmentIds: string[]; onFail?: () => void }): void
   (e: 'openCreateTask'): void
   (e: 'openSecret'): void
   (e: 'stopGenerating'): void
@@ -50,6 +50,12 @@ type PendingSend = { channelId: number; snapshot: string; content: string; attac
 const pendingByChannel = ref<Record<number, PendingSend>>({})
 const expiryTimers = new Map<number, number>()
 const currentPending = computed(() => pendingByChannel.value[props.channel?.id ?? 0])
+function clearPendingSend(channelId: number) {
+  delete pendingByChannel.value[channelId]
+  sendingChannels.value.delete(channelId)
+  window.clearTimeout(expiryTimers.get(channelId))
+  expiryTimers.delete(channelId)
+}
 function resizeInput() {
   const el = inputRef.value
   if (!el) return
@@ -183,6 +189,7 @@ async function uploadFiles(files: FileList | File[]) {
   const list = Array.from(files)
   const channelId = props.channel?.id
   if (!list.length || !channelId || uploading.value) return
+  if (list.length > 4) emit('toast', { text: i18nText('chat.0250'), tone: 'info' })
   uploads.value.add(channelId)
   emit('toast', { text: i18nText("chat.0117", { 0: Math.min(list.length, 4) }), tone: 'info' })
   try {
@@ -219,10 +226,7 @@ function confirmSent() {
   else if (pending.snapshot && draft.value.startsWith(pending.snapshot)) draft.value = draft.value.slice(pending.snapshot.length)
   const bucket = attachmentsByChannel.value[channelId]
   if (bucket) attachmentsByChannel.value[channelId] = bucket.filter((att) => !pending.attachmentIds.includes(att.file_id))
-  delete pendingByChannel.value[channelId]
-  sendingChannels.value.delete(channelId)
-  window.clearTimeout(expiryTimers.get(channelId))
-  expiryTimers.delete(channelId)
+  clearPendingSend(channelId)
 }
 watch(() => (props.messages ?? []).map((msg) => msg.id).join(','), confirmSent)
 function onDictationState(payload: { state: 'idle' | 'requesting' | 'recording' | 'uploading'; seconds: number }) { dictation.value = payload }
@@ -234,26 +238,24 @@ function submitMessage() {
   const attachmentIds = pendingAttachments.value.map((a) => a.file_id)
   const channelId = props.channel!.id
   sendingChannels.value.add(channelId)
-  emit('send', {
-    content: content || (pendingAttachments.value.length ? i18nText("chat.0120") : ''),
-    mode,
-    attachmentIds,
-  })
   pendingByChannel.value[channelId] = {
     channelId, snapshot: draft.value, content: content || i18nText("chat.0120"), attachmentIds,
     baseline: Math.max(0, ...(props.messages ?? []).map((msg) => msg.id)),
   }
   window.clearTimeout(expiryTimers.get(channelId))
   expiryTimers.set(channelId, window.setTimeout(() => {
-    expiryTimers.delete(channelId)
     const pending = pendingByChannel.value[channelId]
-    if (!pending) return
-    if (props.channel?.id === channelId && draft.value === pending.snapshot) {
+    if (pending && props.channel?.id === channelId && draft.value === pending.snapshot) {
       emit('toast', { text: i18nText("chat.0121"), tone: 'error' })
     }
-    delete pendingByChannel.value[channelId]
-    sendingChannels.value.delete(channelId)
+    clearPendingSend(channelId)
   }, 15000))
+  emit('send', {
+    content: content || (pendingAttachments.value.length ? i18nText("chat.0120") : ''),
+    mode,
+    attachmentIds,
+    onFail: () => clearPendingSend(channelId),
+  })
   mentionOpen.value = false
   slashOpen.value = false
 }

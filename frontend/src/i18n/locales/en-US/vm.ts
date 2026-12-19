@@ -236,5 +236,8 @@ export default {
   "vm.0235": "Chinese text, URL, or verification code",
   "vm.0236": "Collapse 1v1 live command",
   "vm.0237": "Muse VM live screen",
-  "vm.0238": "Close VM files"
+  "vm.0238": "Close VM files",
+  "vm.0239": "Secure Login · {host}",
+  "vm.0240": "Mask input (hide password)",
+  "vm.0241": "Show input"
 } as const

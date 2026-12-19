@@ -7,6 +7,7 @@ import ChatSearchBar from '@/components/chat/ChatSearchBar.vue'
 import ChatMessageFeed from '@/components/chat/ChatMessageFeed.vue'
 import LiveProgressBar from '@/components/chat/LiveProgressBar.vue'
 import MediaLightboxModal from '@/components/chat/MediaLightboxModal.vue'
+import { useWsStore } from '@/stores/ws'
 import type { AgentOut, ChannelOut, InteractionOut, MessageOut, TaskOut } from '@/types/muse'
 
 const props = defineProps<{
@@ -18,10 +19,11 @@ const props = defineProps<{
   ownerName: string
   hasMoreMessages?: boolean
   loadingOlder?: boolean
+  loadingMessages?: boolean
 }>()
 
 const emit = defineEmits<{
-  (e: 'send', payload: { content: string; mode: 'chat' | 'discuss'; attachmentIds: string[] }): void
+  (e: 'send', payload: { content: string; mode: 'chat' | 'discuss'; attachmentIds: string[]; onFail?: () => void }): void
   (e: 'loadOlder'): void
   (e: 'toggleMute'): void
   (e: 'toggleDrawer'): void
@@ -44,6 +46,7 @@ const emit = defineEmits<{
   (e: 'retryMessage', payload: { messageId: number; agentId?: number }): void
   (e: 'toast', payload: { text: string; tone: 'info' | 'success' | 'error' }): void
   (e: 'respondInteraction', payload: { id: number; action: 'approve' | 'reject' | 'continue' | 'decide'; choice_id?: string; note?: string; pin?: string }): void
+  (e: 'openCloud', payload: { agentId: number; url: string }): void
 }>()
 
 const feedRef = ref<InstanceType<typeof ChatMessageFeed> | null>(null)
@@ -57,6 +60,7 @@ const highlightedMsgId = ref<number | null>(null)
 const dragDepth = ref(0)
 const isFileDragOver = ref(false)
 const stageRef = ref<HTMLElement | null>(null)
+const ws = useWsStore()
 
 const channelMembers = computed(() => {
   if (!props.channel) return []
@@ -158,6 +162,11 @@ async function onFileDrop(evt: DragEvent) {
       @jump-message="jumpToMessage"
     />
 
+    <div v-if="ws.reconnecting" class="flex items-center justify-center gap-2 border-b border-[#FDE68A] bg-[#FEF3C7] px-3 py-1 text-[11px] text-[#92400E]">
+      {{ $t('chat.0248') }}
+      <button type="button" class="font-semibold underline underline-offset-2" @click="ws.reconnectNow()">{{ $t('chat.0249') }}</button>
+    </div>
+
     <ChatSearchBar v-if="searchOpen" v-model="searchQuery" :total="searchMatches.length" :cursor="matchCursor" @step="stepSearch" @close="closeSearch" />
 
     <ChatMessageFeed
@@ -170,6 +179,7 @@ async function onFileDrop(evt: DragEvent) {
       :owner-name="ownerName"
       :has-more-messages="hasMoreMessages"
       :loading-older="loadingOlder"
+      :loading-messages="loadingMessages"
       :highlighted-msg-id="highlightedMsgId"
       @load-older="emit('loadOlder')"
       @open-add-agent="emit('openAddAgent')"
@@ -182,6 +192,7 @@ async function onFileDrop(evt: DragEvent) {
       @delete-message="emit('deleteMessage', $event)"
       @create-task-from-message="emit('createTaskFromMessage', $event)"
       @respond-interaction="emit('respondInteraction', $event)"
+      @open-cloud="emit('openCloud', $event)"
       @quote="onQuote"
       @preview-image="lightboxUrl = $event"
       @preview-video="videoPreview = $event; lightboxUrl = null"

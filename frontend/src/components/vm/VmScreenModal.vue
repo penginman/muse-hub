@@ -48,7 +48,7 @@ const modalStyle = computed(() =>
   keyboardOpen.value ? { height: `${viewportHeight.value}px`, top: `${viewportTop.value}px`, bottom: 'auto' } : {},
 )
 const errorKind = computed<'auth' | 'offline'>(() =>
-  /\u767b\u5f55\u5df2\u5931\u6548|401|403/.test(errorMsg.value) ? 'auth' : 'offline',
+  /\u767b\u5f55\u5df2\u5931\u6548|expired|unauthorized|re-authenticate|login required|401|403/i.test(errorMsg.value) ? 'auth' : 'offline',
 )
 
 function onToolbarToggleChat() {

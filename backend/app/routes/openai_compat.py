@@ -50,6 +50,20 @@ class ChatCompletionRequest(BaseModel):
     stream: bool = False
 
 
+_PASSTHROUGH_FIELDS = frozenset({
+    "temperature", "top_p", "max_tokens", "max_completion_tokens", "stop",
+    "presence_penalty", "frequency_penalty", "seed", "response_format", "tools",
+    "tool_choice", "parallel_tool_calls", "logit_bias", "logprobs", "top_logprobs",
+    "user", "stream_options",
+})
+
+
+def _completion_options(payload: ChatCompletionRequest) -> dict[str, Any]:
+    """Return whitelisted OpenAI sampling and tool parameters from request extras."""
+    extras = payload.model_extra or {}
+    return {key: extras[key] for key in _PASSTHROUGH_FIELDS if extras.get(key) is not None}
+
+
 def _configured_key(db: Session) -> str:
     """Read the encrypted-at-rest OpenAI key through the settings service."""
     try:
@@ -245,7 +259,8 @@ async def _stream_text(model: str, text: str) -> AsyncIterator[str]:
     completion_id = "chatcmpl-" + uuid.uuid4().hex
     created = int(time.time())
     yield _sse(_chunk(completion_id, created, model, {"role": "assistant", "content": ""}))
-    yield _sse(_chunk(completion_id, created, model, {"content": text}))
+    for start in range(0, len(text), 24):
+        yield _sse(_chunk(completion_id, created, model, {"content": text[start:start + 24]}))
     yield _sse(_chunk(completion_id, created, model, {}, "stop"))
     yield "data: [DONE]\n\n"
 
@@ -293,8 +308,8 @@ async def _reply_text(agent: Agent, prompt: str) -> str:
     return text
 
 
-async def _call_hosted_llm(agent: Agent, messages: list[ChatMessage]) -> str:
-    """Forward the original OpenAI messages to a hosted agent's own endpoint."""
+def _hosted_request_settings(agent: Agent) -> tuple[str, dict, dict]:
+    """Resolve hosted URL, auth headers and HTTP client options without leaking secrets."""
     try:
         url, api_key = hosted_runner._resolve_llm_config(agent)
     except ValueError as exc:
@@ -302,14 +317,29 @@ async def _call_hosted_llm(agent: Agent, messages: list[ChatMessage]) -> str:
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
-    body = {
-        "model": agent.model_id or "default",
-        "messages": [message.model_dump(exclude_none=True) for message in messages],
-    }
     proxy = llm_connectivity_service.resolve_llm_proxy(url, getattr(agent, "muse_proxy_url", None))
     client_kwargs: dict = {"timeout": settings.wb2api_timeout_seconds}
     if proxy:
         client_kwargs["proxy"] = proxy
+    return url, headers, client_kwargs
+
+
+def _hosted_body(agent: Agent, messages: list[ChatMessage], options: dict | None = None) -> dict:
+    """Build an upstream chat-completions body with safe passthrough fields."""
+    body = {
+        "model": agent.model_id or "default",
+        "messages": [message.model_dump(exclude_none=True) for message in messages],
+    }
+    body.update(options or {})
+    return body
+
+
+async def _call_hosted_llm(
+    agent: Agent, messages: list[ChatMessage], options: dict | None = None,
+) -> str:
+    """Forward the original OpenAI messages and allowed parameters to a hosted endpoint."""
+    url, headers, client_kwargs = _hosted_request_settings(agent)
+    body = _hosted_body(agent, messages, options)
     try:
         async with httpx.AsyncClient(**client_kwargs) as client:
             response = await client.post(url, json=body, headers=headers)
@@ -325,6 +355,63 @@ async def _call_hosted_llm(agent: Agent, messages: list[ChatMessage]) -> str:
         raise AppError("上游请求失败 (HTTP 502)", status_code=502) from exc
 
 
+def _stream_delta(payload: dict) -> list[str]:
+    """Extract text deltas from one upstream chat.completion.chunk payload."""
+    choices = payload.get("choices") or []
+    if not choices:
+        return []
+    content = (choices[0].get("delta") or {}).get("content")
+    if isinstance(content, str):
+        return [content] if content else []
+    if isinstance(content, list):
+        return [str(part.get("text", "")) for part in content if isinstance(part, dict)]
+    return []
+
+
+async def _iter_hosted_stream(
+    agent: Agent, messages: list[ChatMessage], options: dict | None,
+) -> AsyncIterator[str]:
+    """Yield live SSE text deltas from a hosted OpenAI-compatible endpoint."""
+    url, headers, client_kwargs = _hosted_request_settings(agent)
+    body = {**_hosted_body(agent, messages, options), "stream": True}
+    try:
+        async with httpx.AsyncClient(**client_kwargs) as client:
+            async with client.stream("POST", url, json=body, headers=headers) as response:
+                if response.status_code >= 400:
+                    raise AppError(
+                        llm_connectivity_service._sanitized_error(response.status_code), status_code=502,
+                    )
+                async for line in response.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        payload = json.loads(data)
+                    except json.JSONDecodeError:
+                        continue
+                    for text in _stream_delta(payload):
+                        yield text
+    except httpx.TimeoutException as exc:
+        raise AppError("连接超时，请检查 Base URL 或网络", status_code=504) from exc
+    except httpx.HTTPError as exc:
+        raise AppError("连接失败，请检查 Base URL 或网络", status_code=502) from exc
+
+
+async def _stream_hosted_completion(
+    model: str, agent: Agent, messages: list[ChatMessage], options: dict | None,
+) -> AsyncIterator[str]:
+    """Relay hosted deltas as OpenAI chat.completion.chunk SSE frames."""
+    completion_id = "chatcmpl-" + uuid.uuid4().hex
+    created = int(time.time())
+    yield _sse(_chunk(completion_id, created, model, {"role": "assistant", "content": ""}))
+    async for text in _iter_hosted_stream(agent, messages, options):
+        yield _sse(_chunk(completion_id, created, model, {"content": text}))
+    yield _sse(_chunk(completion_id, created, model, {}, "stop"))
+    yield "data: [DONE]\n\n"
+
+
 @router.post("/chat/completions")
 async def chat_completions(
     payload: ChatCompletionRequest,
@@ -335,7 +422,13 @@ async def chat_completions(
     _require_key(db, credentials)
     prompt = _build_prompt(payload.messages)
     hosted = _hosted_agent(db, payload.model)
-    text = await (_call_hosted_llm(hosted, payload.messages) if hosted is not None
+    options = _completion_options(payload)
+    if payload.stream and hosted is not None:
+        return StreamingResponse(
+            _stream_hosted_completion(payload.model, hosted, payload.messages, options),
+            media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+    text = await (_call_hosted_llm(hosted, payload.messages, options) if hosted is not None
                   else _reply_for_model(db, payload.model, prompt))
     if payload.stream:
         return StreamingResponse(

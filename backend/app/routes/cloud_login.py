@@ -20,10 +20,11 @@ async def start_cloud_login(
     agent_id: int,
     mode: str = "login",
     reset_profile: bool = False,
+    url: str | None = None,
     _admin: User = Depends(require_admin),
 ):
     """Spawn an isolated Chromium + noVNC session ('login' or persistent 'browse')."""
-    return {"data": await cloud_login_service.start_session(agent_id, mode=mode, reset_profile=reset_profile)}
+    return {"data": await cloud_login_service.start_session(agent_id, mode=mode, reset_profile=reset_profile, start_url=url)}
 
 
 @router.get("/api/agents/{agent_id}/cloud-login/status", response_model=Data[dict])

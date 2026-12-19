@@ -1,7 +1,7 @@
 <script setup lang="ts">import { t as i18nText } from '@/i18n'
 
 import { computed, ref, watch } from 'vue'
-import { Plus, HeartPulse, Search, MoreHorizontal, Gauge, Gift, Users, Sparkles, Settings, BrainCircuit, Image, Mail } from 'lucide-vue-next'
+import { Plus, HeartPulse, Search, MoreHorizontal, Gauge, Gift, Users, Sparkles, Settings, BrainCircuit, Image, Mail, KeyRound } from 'lucide-vue-next'
 import { agentApi } from '@/api/agents'
 import { ApiError } from '@/api/client'
 import AgentCard from '@/components/agents/AgentCard.vue'
@@ -12,6 +12,7 @@ import FleetGalleryModal from '@/components/agents/FleetGalleryModal.vue'
 import FleetMemoryModal from '@/components/agents/FleetMemoryModal.vue'
 import AgentQuotaCenter from '@/components/agents/AgentQuotaCenter.vue'
 import AgentInviteCenter from '@/components/agents/AgentInviteCenter.vue'
+import MuseAccountCenter from '@/components/agents/MuseAccountCenter.vue'
 import type { AgentHealthResultOut, AgentOut } from '@/types/muse'
 import { useClientPager } from '@/composables/useClientPager'
 import ListPager from '@/components/shared/ListPager.vue'
@@ -40,6 +41,7 @@ const memoryOpen = ref(false)
 const galleryOpen = ref(false)
 const emailOpen = ref(false)
 const fleetControlOpen = ref(false)
+const accountsOpen = ref(false)
 const fleetControlAgentId = ref<number | null>(null)
 const toolsOpen = ref(false)
 const healthMap = ref<Record<number, AgentHealthResultOut>>({})
@@ -74,7 +76,7 @@ function openQuotaCenter(agentId?: number) {
   quotaCenterAgentId.value = agentId ?? null
   quotaCenterOpen.value = true
 }
-function openTool(tool: 'quota' | 'invite' | 'fleet' | 'roles' | 'settings' | 'memory' | 'gallery' | 'email') {
+function openTool(tool: 'quota' | 'invite' | 'fleet' | 'roles' | 'settings' | 'memory' | 'gallery' | 'email' | 'accounts') {
   toolsOpen.value = false
   if (tool === 'quota') openQuotaCenter()
   else if (tool === 'invite') inviteCenterOpen.value = true
@@ -82,6 +84,7 @@ function openTool(tool: 'quota' | 'invite' | 'fleet' | 'roles' | 'settings' | 'm
   else if (tool === 'memory') memoryOpen.value = true
   else if (tool === 'gallery') galleryOpen.value = true
   else if (tool === 'email') emailOpen.value = true
+  else if (tool === 'accounts') accountsOpen.value = true
   else if (tool === 'roles') emit('goRoles')
   else emit('openSettings')
 }
@@ -125,6 +128,7 @@ async function runHealthCheck() {
             <button type="button" role="menuitem" class="w-full px-2.5 py-2 rounded-lg text-left hover:bg-[#F4F4F5] text-[#111113] flex items-center gap-2" @click="openTool('quota')"><Gauge class="w-3.5 h-3.5 text-[#6E6E77]" />{{ $t('agents.0112') }}</button>
             <button type="button" role="menuitem" class="w-full px-2.5 py-2 rounded-lg text-left hover:bg-[#F4F4F5] text-[#111113] flex items-center gap-2" @click="openTool('invite')"><Gift class="w-3.5 h-3.5 text-[#6E6E77]" />{{ $t('agents.0113') }}</button>
             <button type="button" role="menuitem" class="w-full px-2.5 py-2 rounded-lg text-left hover:bg-[#F4F4F5] text-[#111113] flex items-center gap-2" @click="openTool('fleet')"><Users class="w-3.5 h-3.5 text-[#6E6E77]" />{{ $t('agents.0114') }}</button>
+            <button type="button" role="menuitem" class="w-full px-2.5 py-2 rounded-lg text-left hover:bg-[#F4F4F5] text-[#111113] flex items-center gap-2" @click="openTool('accounts')"><KeyRound class="w-3.5 h-3.5 text-[#6E6E77]" />{{ $t('agents.0203') }}</button>
             <div class="my-1 border-t border-[#F1F1F3]" />
             <button type="button" role="menuitem" class="w-full px-2.5 py-2 rounded-lg text-left hover:bg-[#F4F4F5] text-[#111113] flex items-center gap-2" @click="openTool('memory')"><BrainCircuit class="w-3.5 h-3.5 text-[#6E6E77]" />{{ $t('agents.0115') }}</button>
             <button type="button" role="menuitem" class="w-full px-2.5 py-2 rounded-lg text-left hover:bg-[#F4F4F5] text-[#111113] flex items-center gap-2" @click="openTool('gallery')"><Image class="w-3.5 h-3.5 text-[#6E6E77]" />{{ $t('agents.0116') }}</button>
@@ -190,5 +194,6 @@ async function runHealthCheck() {
     <FleetProfileModal :open="fleetProfileOpen" :agents="agents" @close="fleetProfileOpen = false" @toast="emit('toast', $event)" />
     <AgentQuotaCenter :open="quotaCenterOpen" :initial-agent-id="quotaCenterAgentId" @close="quotaCenterOpen = false" />
     <AgentInviteCenter :open="inviteCenterOpen" @close="inviteCenterOpen = false" />
+    <MuseAccountCenter :open="accountsOpen" :agents="agents" @close="accountsOpen = false" @cloud-login="emit('cloudLogin', $event)" @edit-agent="emit('editAgent', $event)" />
   </main>
 </template>

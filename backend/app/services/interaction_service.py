@@ -279,8 +279,8 @@ def _check_action(
         return _apply_native_decision(db, interaction, payload)
     if interaction.kind == "approval" and payload.action in ("approve", "reject"):
         return "approved" if payload.action == "approve" else "rejected"
-    if interaction.kind == "external_action" and payload.action == "continue":
-        return "continued"
+    if interaction.kind == "external_action" and payload.action in ("continue", "reject"):
+        return "continued" if payload.action == "continue" else "rejected"
     raise ConflictError("操作与卡片类型不匹配")
 
 

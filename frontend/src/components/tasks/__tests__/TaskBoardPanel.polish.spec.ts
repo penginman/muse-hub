@@ -20,7 +20,11 @@ function runs() {
 }
 
 describe('TaskBoardPanel polish', () => {
-  beforeEach(() => vi.mocked(taskApi.detail).mockReset())
+  beforeEach(() => {
+    vi.mocked(taskApi.detail).mockReset()
+    vi.mocked(taskApi.requeue).mockReset()
+    vi.mocked(taskApi.review).mockReset()
+  })
 
   it('renders Chinese priority labels for all values', () => {
     const tasks = [makeTask({ id: 1, priority: 'urgent' }), makeTask({ id: 2, priority: 'high' }), makeTask({ id: 3, priority: 'normal' }), makeTask({ id: 4, priority: 'low' })]
@@ -60,5 +64,29 @@ describe('TaskBoardPanel polish', () => {
     await select.setValue('5')
     expect(wrapper.emitted('reassignTask')).toEqual([[{ taskId: 1, agentId: 5 }]])
     expect((select.element as HTMLSelectElement).value).toBe('')
+  })
+
+  it('展开任务后 props.tasks 状态或进度变化会重新拉取详情', async () => {
+    vi.mocked(taskApi.detail).mockResolvedValue(makeTask({ id: 1, status: 'running', progress: 10 }))
+    const wrapper = shallowMount(TaskBoardPanel, { props: { tasks: [makeTask({ id: 1, status: 'running', progress: 10, updated_at: 't1' })], agents: [makeAgent(1, 'alice')] } })
+    await wrapper.find('.cursor-pointer').trigger('click')
+    await flushPromises()
+    expect(taskApi.detail).toHaveBeenCalledTimes(1)
+    await wrapper.setProps({ tasks: [makeTask({ id: 1, status: 'running', progress: 60, updated_at: 't2' })] })
+    await flushPromises()
+    expect(taskApi.detail).toHaveBeenCalledTimes(2)
+  })
+
+  it('重新派发成功后通知外层刷新 taskChanged', async () => {
+    vi.mocked(taskApi.requeue).mockResolvedValue(makeTask({ id: 9, status: 'pending' }))
+    vi.mocked(taskApi.detail).mockResolvedValue(makeTask({ id: 9, status: 'pending' }))
+    const wrapper = shallowMount(TaskBoardPanel, { props: { tasks: [makeTask({ id: 9, status: 'failed' })], agents: [makeAgent(1, 'alice')] } })
+    const header = wrapper.findAll('button').find((button) => button.text().includes('已结束任务'))
+    await header!.trigger('click')
+    const requeue = wrapper.findAll('button').find((button) => button.text().includes('重新派发'))
+    await requeue!.trigger('click')
+    await flushPromises()
+    expect(taskApi.requeue).toHaveBeenCalledWith(9, {})
+    expect(wrapper.emitted('taskChanged')).toHaveLength(1)
   })
 })

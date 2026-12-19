@@ -216,14 +216,18 @@ def test_burn_persona_enables_zero_bloat_dm_and_delta_group_prompts(client, admi
                         lambda _a, name, content: written.setdefault(name, content) or {"ok": True})
     resp = client.post(
         f"/api/agents/{agent['id']}/burn-persona", headers=admin_headers,
-        json={"label": "总管", "role": "coordinator", "tagline": "协调分工", "prompt": "你是总管"},
+        json={"label": "总管", "role": "coordinator", "tagline": "协调分工", "prompt": "你是总管",
+              "write_team_rules": True},
     )
     assert resp.status_code == 200, resp.text
+    # Fork divergence: write_team_rules is kept (upstream removed it), so
+    # burn-persona still writes AGENTS.md with the team rules.
     assert set(written) == {"SOUL.md", "IDENTITY.md", "AGENTS.md"}
-    assert "汇报当前阶段" in written["AGENTS.md"]
+    assert "Muse Hub 协作规范" in written["AGENTS.md"]
 
     burned = stored_agent(agent["id"])
     assert burned.persona_synced_at is not None
+    assert burned.system_prompt == "You are a test agent."
     task = type("T", (), {"id": None, "title": "", "instruction": ""})()
     trigger = type("M", (), {"id": 99, "sender_name": "admin", "content": "@as1 撤掉这个提醒"})()
     dm_ctx = {"channel_type": "dm", "tier1": [{"kind": "thread_summary", "content": "古董长摘要"}],

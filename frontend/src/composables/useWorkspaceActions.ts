@@ -11,12 +11,14 @@ import type { MessageOut } from '@/types/muse'
 export function useWorkspaceActions() {
   const store = useWorkspaceStore()
 
-  async function onSendMessage(payload: { content: string; mode: 'chat' | 'discuss'; attachmentIds: string[] }) {
+  async function onSendMessage(payload: { content: string; mode: 'chat' | 'discuss'; attachmentIds: string[]; onFail?: () => void }) {
     if (!store.activeChannelId) return
+    const channelId = store.activeChannelId
     try {
-      const sent = await channelApi.postMessage(store.activeChannelId, payload.content, payload.mode, payload.attachmentIds)
-      if (!store.messages.some((m) => m.id === sent.id)) store.messages.push(sent)
+      const sent = await channelApi.postMessage(channelId, payload.content, payload.mode, payload.attachmentIds)
+      store.upsertMessage(channelId, sent)
     } catch (err) {
+      payload.onFail?.()
       store.pushToast(err instanceof ApiError ? err.message : i18nText("common.0039"), 'error')
     }
   }
@@ -36,7 +38,7 @@ export function useWorkspaceActions() {
     if (!store.activeChannel || !await confirmDialog(i18nText("common.0043", { "0": store.activeChannel.name }))) return
     try {
       await channelApi.clearMessages(store.activeChannel.id, true)
-      store.messages = []
+      store.clearChannelMessages(store.activeChannel.id)
       store.pushToast(i18nText("common.0044"), 'success')
     } catch (err) {
       store.pushToast(err instanceof ApiError ? err.message : i18nText("common.0045"), 'error')
@@ -45,8 +47,10 @@ export function useWorkspaceActions() {
 
   async function onDeleteChannel() {
     if (!store.activeChannel || !await confirmDialog(i18nText("common.0046", { "0": store.activeChannel.name }))) return
+    const channelId = store.activeChannel.id
     try {
-      await channelApi.remove(store.activeChannel.id)
+      await channelApi.remove(channelId)
+      store.dropChannelCache(channelId)
       store.activeChannelId = null
       await store.refreshAll()
       store.pushToast(i18nText("common.0047"), 'success')
@@ -69,8 +73,7 @@ export function useWorkspaceActions() {
   async function onChooseOption(payload: { messageId: number; option: string; widgetId?: string | null }) {
     try {
       const updated = await messageApi.choose(payload.messageId, payload.option, payload.widgetId)
-      const idx = store.messages.findIndex((m) => m.id === updated.id)
-      if (idx !== -1) store.messages[idx] = updated
+      if (store.activeChannelId) store.upsertMessage(store.activeChannelId, updated)
       store.pushToast(i18nText("common.0052", { "0": payload.option }), 'success')
     } catch (err) {
       store.pushToast(err instanceof ApiError ? err.message : i18nText("common.0053"), 'error')
@@ -80,7 +83,7 @@ export function useWorkspaceActions() {
   async function onDeleteMessage(messageId: number) {
     try {
       await messageApi.remove(messageId)
-      store.messages = store.messages.filter((m) => m.id !== messageId)
+      if (store.activeChannelId) store.removeMessage(store.activeChannelId, messageId)
     } catch (err) {
       store.pushToast(err instanceof ApiError ? err.message : i18nText("common.0054"), 'error')
     }
@@ -97,7 +100,7 @@ export function useWorkspaceActions() {
   }
 
   function onSecretSent(msg: MessageOut) {
-    if (!store.messages.some((m) => m.id === msg.id)) store.messages.push(msg)
+    if (store.activeChannelId) store.upsertMessage(store.activeChannelId, msg)
     store.pushToast(i18nText("common.0057"), 'success')
   }
 

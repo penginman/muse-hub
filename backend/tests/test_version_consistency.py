@@ -14,7 +14,8 @@ def _version() -> str:
 
 
 def test_version_file_is_semver():
-    assert re.fullmatch(r"\d+\.\d+\.\d+", _version())
+    # Fork builds append SemVer build metadata, e.g. 1.1.18+pengin.1.
+    assert re.fullmatch(r"\d+\.\d+\.\d+(\+[0-9A-Za-z.-]+)?", _version())
 
 
 def test_backend_frontend_and_env_example_match_version_file():

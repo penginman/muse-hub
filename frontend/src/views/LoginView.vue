@@ -13,8 +13,13 @@ const password = ref('')
 const loading = ref(false)
 const errorMsg = ref('')
 const passwordless = ref(false)
+const authNotice = ref('')
 
 onMounted(async () => {
+  if (sessionStorage.getItem('muse-auth-notice') === 'expired') {
+    authNotice.value = 'expired'
+    sessionStorage.removeItem('muse-auth-notice')
+  }
   try {
     passwordless.value = (await authApi.loginOptions()).passwordless
   } catch {
@@ -67,6 +72,10 @@ async function onPasswordless() {
         <h1 class="text-xl font-semibold text-[#18181B]">Muse Hub</h1>
         <p class="text-xs text-[#8F959E]">{{ $t('layout.0059') }}</p>
       </div>
+
+      <p v-if="authNotice === 'expired'" role="status" class="text-xs text-[#92400E] bg-[#FEF3C7] border border-[#FDE68A] px-3 py-2 rounded-lg">
+        {{ $t('layout.0076') }}
+      </p>
 
       <form class="space-y-4" @submit.prevent="onSubmit">
         <div class="space-y-1.5">
