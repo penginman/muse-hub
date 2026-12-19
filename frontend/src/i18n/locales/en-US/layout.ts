@@ -144,5 +144,18 @@ export default {
   "layout.0143": "No matching groups or agents",
   "layout.0144": "Show all",
   "layout.0145": "No token yet",
-  "layout.0146": "Generate token"
+  "layout.0146": "Generate token",
+  "layout.0147": "Global rules",
+  "layout.0148": "Applies to every channel",
+  "layout.0149": "Save rules",
+  "layout.0150": "Saving…",
+  "layout.0151": "Global rules saved",
+  "layout.0152": "Failed to load global rules",
+  "layout.0153": "Failed to save global rules; your draft is kept",
+  "layout.0154": "Unsaved changes",
+  "layout.0155": "Saved",
+  "layout.0156": "Discard changes",
+  "layout.0157": "{0} characters",
+  "layout.0158": "Edit the global rules that apply to every channel…",
+  "layout.0159": "Project rules"
 } as const

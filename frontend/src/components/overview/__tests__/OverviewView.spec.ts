@@ -39,6 +39,16 @@ describe('OverviewView 接口权限样式组', () => {
     expect(tab.text()).toContain('接口权限')
     await tab.trigger('click')
     expect(wrapper.find('[data-testid="overview-api-access"]').classes()).not.toContain('hidden')
+
+    // Global rules editor is another card group with its own mobile tab.
+    const rules = wrapper.find('[data-testid="overview-global-rules"]')
+    expect(rules.exists()).toBe(true)
+    expect(rules.classes()).toContain('hidden')
+    expect(rules.classes()).toContain('lg:block')
+    const rulesTab = wrapper.find('[data-testid="overview-mobile-tab-rules"]')
+    expect(rulesTab.text()).toContain('全局规则')
+    await rulesTab.trigger('click')
+    expect(wrapper.find('[data-testid="overview-global-rules"]').classes()).not.toContain('hidden')
     wrapper.unmount()
   })
 })

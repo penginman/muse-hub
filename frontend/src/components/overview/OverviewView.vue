@@ -12,6 +12,7 @@ import FleetMemoryModal from '@/components/agents/FleetMemoryModal.vue'
 import OverviewAlertsBanner from './OverviewAlertsBanner.vue'
 import IdeaCardsStrip from './IdeaCardsStrip.vue'
 import AgentApiAccessPanel from '@/components/channels/AgentApiAccessPanel.vue'
+import GlobalRulesEditor from './GlobalRulesEditor.vue'
 import type { VmPreviewItem } from '@/api/vmMediaOps'
 import type { AgentOut, ChannelOut, OverviewAlertOut, OverviewOut } from '@/types/muse'
 
@@ -31,7 +32,7 @@ const emit = defineEmits<{
 const data = ref<OverviewOut | null>(null)
 const loading = ref(false)
 const inspecting = ref(false)
-const mobileTab = ref<'fleet' | 'tasks' | 'jobs' | 'api'>('fleet')
+const mobileTab = ref<'fleet' | 'tasks' | 'jobs' | 'api' | 'rules'>('fleet')
 const quotaOpen = ref(false)
 const quotaAgentId = ref<number | null>(null)
 const memoryOpen = ref(false)
@@ -189,6 +190,7 @@ onMounted(load)
             <button class="flex-1 min-h-[34px] rounded-lg pressable" :class="mobileTab === 'tasks' ? 'bg-white text-[#111113] font-medium shadow-[0_1px_2px_rgba(0,0,0,0.06)]' : 'text-[#6E6E77]'" @click="mobileTab = 'tasks'">{{ $t('tasks.0025') }}</button>
             <button class="flex-1 min-h-[34px] rounded-lg pressable" :class="mobileTab === 'jobs' ? 'bg-white text-[#111113] font-medium shadow-[0_1px_2px_rgba(0,0,0,0.06)]' : 'text-[#6E6E77]'" @click="mobileTab = 'jobs'">{{ $t('tasks.0051') }}</button>
             <button data-testid="overview-mobile-tab-api" class="flex-1 min-h-[34px] rounded-lg pressable truncate px-1" :class="mobileTab === 'api' ? 'bg-white text-[#111113] font-medium shadow-[0_1px_2px_rgba(0,0,0,0.06)]' : 'text-[#6E6E77]'" @click="mobileTab = 'api'">{{ $t('layout.0123') }}</button>
+            <button data-testid="overview-mobile-tab-rules" class="flex-1 min-h-[34px] rounded-lg pressable truncate px-1" :class="mobileTab === 'rules' ? 'bg-white text-[#111113] font-medium shadow-[0_1px_2px_rgba(0,0,0,0.06)]' : 'text-[#6E6E77]'" @click="mobileTab = 'rules'">{{ $t('layout.0147') }}</button>
           </div>
 
           <div class="lg:grid lg:grid-cols-[1.15fr_1fr] lg:gap-4 space-y-4 lg:space-y-0 items-start">
@@ -248,6 +250,8 @@ onMounted(load)
               />
             </div>
           </section>
+
+          <GlobalRulesEditor data-testid="overview-global-rules" :class="mobileTab === 'rules' ? '' : 'hidden lg:block'" @toast="emit('toast', $event)" />
 
           <IdeaCardsStrip :agents="agents" @toast="emit('toast', $event)" />
         </template>

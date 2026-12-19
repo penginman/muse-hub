@@ -20,7 +20,7 @@ const workspace = ref<SharedWorkspaceOut | null>(null)
 const selectedName = ref('')
 let loadSeq = 0
 
-const MEMORY_FILE_NAMES = ['README.md', 'MEMORY.md', 'STATUS.md', 'decisions.md']
+const MEMORY_FILE_NAMES = ['README.md', 'RULES.md', 'MEMORY.md', 'STATUS.md', 'decisions.md']
 const files = computed(() => workspace.value?.files ?? [])
 const memoryFiles = computed(() =>
   MEMORY_FILE_NAMES
@@ -196,7 +196,10 @@ watch(() => props.channelId, () => { void loadWorkspace() }, { immediate: true }
         >
           <Brain class="h-4 w-4 shrink-0 text-[#92400E] dark:text-[#FCD34D]" />
           <span class="min-w-0 flex-1">
-            <span class="block truncate font-medium text-[#111113]">{{ file.name }}</span>
+            <span class="flex items-center gap-1.5">
+              <span class="truncate font-medium text-[#111113]">{{ file.name }}</span>
+              <span v-if="file.name === 'RULES.md'" class="shrink-0 rounded-full bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-medium text-[#92400E] dark:bg-[#92400E]/30 dark:text-[#FCD34D]">{{ $t('layout.0159') }}</span>
+            </span>
             <span v-if="file.updated_at" class="block truncate text-[10px] text-[#8A8A93]">
               {{ $t('layout.0087', { 0: formatTimestamp(file.updated_at) }) }}
             </span>
