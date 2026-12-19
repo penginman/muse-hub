@@ -4,6 +4,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import ChatComposer from '@/components/chat/ChatComposer.vue'
 import ChatHeader from '@/components/chat/ChatHeader.vue'
 import ChatSearchBar from '@/components/chat/ChatSearchBar.vue'
+import ConnectionBanner from '@/components/chat/ConnectionBanner.vue'
 import ChatMessageFeed from '@/components/chat/ChatMessageFeed.vue'
 import LiveProgressBar from '@/components/chat/LiveProgressBar.vue'
 import MediaLightboxModal from '@/components/chat/MediaLightboxModal.vue'
@@ -162,10 +163,7 @@ async function onFileDrop(evt: DragEvent) {
       @jump-message="jumpToMessage"
     />
 
-    <div v-if="ws.reconnecting" class="flex items-center justify-center gap-2 border-b border-[#FDE68A] bg-[#FEF3C7] px-3 py-1 text-[11px] text-[#92400E]">
-      {{ $t('chat.0257') }}
-      <button type="button" class="font-semibold underline underline-offset-2" @click="ws.reconnectNow()">{{ $t('chat.0258') }}</button>
-    </div>
+    <ConnectionBanner :state="ws.state" :reconnecting="ws.reconnecting" @reconnect="ws.reconnectNow()" />
 
     <ChatSearchBar v-if="searchOpen" v-model="searchQuery" :total="searchMatches.length" :cursor="matchCursor" @step="stepSearch" @close="closeSearch" />
 

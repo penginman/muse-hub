@@ -47,6 +47,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   let lastToast: { text: string; tone: ToastItem['tone']; at: number; id: number } | null = null
   let unsubWs: (() => void) | null = null
   let unsubReconnect: (() => void) | null = null
+  let unsubResync: (() => void) | null = null
   let channelLoadSeq = 0
   const messagesByChannel = new Map<number, { items: MessageOut[]; hasMore: boolean }>()
 
@@ -343,9 +344,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   async function syncMissedOnReconnect() {
     if (!activeChannelId.value) return
+    const channelId = activeChannelId.value
     const lastId = messages.value[messages.value.length - 1]?.id
     try {
-      const res = await channelApi.listMessages(activeChannelId.value, 1, 100, lastId)
+      const res = await channelApi.listMessages(channelId, 1, 100, lastId)
       for (const m of res.items) {
         if (!messages.value.some((existing) => existing.id === m.id)) messages.value.push(m)
       }
@@ -353,6 +355,19 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       interactions.value = inter.items
     } catch {
       // ignore reconnect sync error
+    } finally {
+      useWsStore().markResynced(channelId)
+    }
+  }
+
+  function reconcileChannel(channelId: number) {
+    if (channelId === activeChannelId.value) {
+      void syncMissedOnReconnect()
+    } else {
+      // Not on screen: drop the stale cache so the next open refetches
+      // instead of showing a stream with a known gap.
+      dropChannelCache(channelId)
+      useWsStore().markResynced(channelId)
     }
   }
 
@@ -360,8 +375,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     const ws = useWsStore()
     if (unsubWs) unsubWs()
     if (unsubReconnect) unsubReconnect()
+    if (unsubResync) unsubResync()
     unsubWs = ws.onEvent(handleWsEvent)
     unsubReconnect = ws.onReconnect(() => syncMissedOnReconnect())
+    unsubResync = ws.onResyncRequired(reconcileChannel)
     ws.connect(token)
     if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
       Notification.requestPermission().catch(() => {})
@@ -376,6 +393,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (unsubReconnect) {
       unsubReconnect()
       unsubReconnect = null
+    }
+    if (unsubResync) {
+      unsubResync()
+      unsubResync = null
     }
     messagesByChannel.clear()
     loadingMessages.value = false
