@@ -20,7 +20,7 @@ const dictationAgentId = computed(
   () => props.channelMembers.find((m) => m.transport === 'muse_direct')?.id ?? 0,
 )
 const emit = defineEmits<{
-  (e: 'send', payload: { content: string; mode: 'chat' | 'discuss'; attachmentIds: string[]; onFail?: () => void }): void
+  (e: 'send', payload: { content: string; mode: 'chat' | 'discuss'; attachmentIds: string[]; onFail?: () => void; onQueued?: () => void }): void
   (e: 'openCreateTask'): void
   (e: 'openSecret'): void
   (e: 'stopGenerating'): void
@@ -266,6 +266,20 @@ function submitMessage() {
     mode,
     attachmentIds,
     onFail: () => clearPendingSend(channelId),
+    // Queued in the offline outbox: the text now lives there, so clear
+    // the draft/attachments exactly as a confirmed send would.
+    onQueued: () => {
+      const pending = pendingByChannel.value[channelId]
+      if (pending) {
+        if (draftsByChannel.value[channelId] === pending.snapshot) draftsByChannel.value[channelId] = ''
+        else if (pending.snapshot && draftsByChannel.value[channelId]?.startsWith(pending.snapshot)) {
+          draftsByChannel.value[channelId] = draftsByChannel.value[channelId].slice(pending.snapshot.length)
+        }
+        const bucket = attachmentsByChannel.value[channelId]
+        if (bucket) attachmentsByChannel.value[channelId] = bucket.filter((att) => !pending.attachmentIds.includes(att.file_id))
+      }
+      clearPendingSend(channelId)
+    },
   })
   mentionOpen.value = false
   slashOpen.value = false

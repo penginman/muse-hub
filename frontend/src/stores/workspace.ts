@@ -6,6 +6,9 @@ import { channelApi } from '@/api/channels'
 import { interactionApi } from '@/api/interactions'
 import { taskApi } from '@/api/tasks'
 import { useWsStore, type WsChannelEvent } from '@/stores/ws'
+import { useOutboxStore, type OutboxEntry } from '@/stores/outbox'
+import { ApiError } from '@/api/client'
+import { useAuthStore } from '@/stores/auth'
 import type {
   AgentOut,
   ChannelOut,
@@ -49,6 +52,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   let unsubReconnect: (() => void) | null = null
   let unsubResync: (() => void) | null = null
   let channelLoadSeq = 0
+  let outboxRetryTimer: number | null = null
   const messagesByChannel = new Map<number, { items: MessageOut[]; hasMore: boolean }>()
 
   function notifyDesktop(title: string, body: string) {
@@ -200,6 +204,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       hasMore: cached ? cached.hasMore : hasMoreMessages.value,
     })
     if (channelId === activeChannelId.value) messages.value = [...items]
+    else trimInactiveCache(channelId)
   }
 
   function removeMessage(channelId: number, messageId: number) {
@@ -246,6 +251,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         const cached = messagesByChannel.get(chId)
         if (cached && !cached.items.some((m) => m.id === msg.id)) {
           cached.items = [...cached.items, msg]
+          trimInactiveCache(chId)
         }
         unreadByChannel.value[chId] = (unreadByChannel.value[chId] || 0) + 1
       }
@@ -371,15 +377,98 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
+  // Inactive channels keep only a tail in memory; reopening refetches the
+  // rest (hasMore stays true so older history remains reachable).
+  const INACTIVE_CACHE_LIMIT = 200
+  function trimInactiveCache(channelId: number) {
+    if (channelId === activeChannelId.value) return
+    const cached = messagesByChannel.get(channelId)
+    if (cached && cached.items.length > INACTIVE_CACHE_LIMIT) {
+      messagesByChannel.set(channelId, {
+        items: cached.items.slice(-INACTIVE_CACHE_LIMIT),
+        hasMore: true,
+      })
+    }
+  }
+
+  function lastKnownMessageId(channelId: number): number {
+    const items = channelId === activeChannelId.value
+      ? messages.value
+      : messagesByChannel.get(channelId)?.items ?? []
+    return items.reduce((max, m) => Math.max(max, m.id), 0)
+  }
+
+  /**
+   * Reconciliation for an outbox entry whose earlier send may already
+   * have landed (response lost / page closed mid-send): an equivalent
+   * human message after the queued baseline means it is already sent.
+   */
+  async function outboxAlreadyLanded(entry: OutboxEntry): Promise<boolean> {
+    const res = entry.baselineMessageId > 0
+      ? await channelApi.listMessages(entry.channelId, 1, 100, entry.baselineMessageId)
+      : await channelApi.listMessages(entry.channelId, 1, 60)
+    const landed = res.items.find((m) => {
+      if (m.sender_type !== 'human' || m.content.trim() !== entry.content.trim()) return false
+      if (entry.baselineMessageId > 0 && m.id <= entry.baselineMessageId) return false
+      if (entry.baselineMessageId === 0
+        && new Date(m.created_at).getTime() < entry.createdAt - 10_000) return false
+      if (entry.attachmentIds.length) {
+        const landedIds = new Set((m.meta?.attachments ?? []).map((a) => a.file_id))
+        if (!entry.attachmentIds.every((id) => landedIds.has(id))) return false
+      }
+      return true
+    })
+    if (landed) upsertMessage(entry.channelId, landed)
+    return Boolean(landed)
+  }
+
+  async function flushOutbox() {
+    const outbox = useOutboxStore()
+    if (outbox.pendingCount === 0) return
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return
+    const result = await outbox.flush(
+      async (entry) => {
+        const sent = await channelApi.postMessage(
+          entry.channelId, entry.content, entry.mode, entry.attachmentIds,
+        )
+        upsertMessage(entry.channelId, sent)
+      },
+      outboxAlreadyLanded,
+      // Never auto-send another account's queued messages on a shared
+      // browser; ownerless entries (queued before owner scoping) flush.
+      (entry) => !entry.owner || entry.owner === useAuthStore().user?.username,
+    )
+    if (result.remaining > 0 && outboxRetryTimer === null && typeof window !== 'undefined') {
+      // No reconnect event may follow a plain 5xx while the socket stays
+      // open, so retry on a timer as well as on reconnect.
+      outboxRetryTimer = window.setTimeout(() => {
+        outboxRetryTimer = null
+        void flushOutbox()
+      }, 15_000)
+    }
+    for (const { error } of result.dropped) {
+      pushToast(
+        i18nText('chat.0264', { '0': error instanceof ApiError ? error.message : '' }),
+        'error',
+      )
+    }
+  }
+
   function bindRealtime(token: string) {
     const ws = useWsStore()
     if (unsubWs) unsubWs()
     if (unsubReconnect) unsubReconnect()
     if (unsubResync) unsubResync()
     unsubWs = ws.onEvent(handleWsEvent)
-    unsubReconnect = ws.onReconnect(() => syncMissedOnReconnect())
+    unsubReconnect = ws.onReconnect(async () => {
+      await syncMissedOnReconnect()
+      await flushOutbox()
+    })
     unsubResync = ws.onResyncRequired(reconcileChannel)
     ws.connect(token)
+    // Entries queued in a previous session (or while offline) flush as
+    // soon as we are back; a transient failure simply keeps them queued.
+    void flushOutbox()
     if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
       Notification.requestPermission().catch(() => {})
     }
@@ -399,6 +488,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       unsubResync = null
     }
     messagesByChannel.clear()
+    if (outboxRetryTimer !== null) {
+      window.clearTimeout(outboxRetryTimer)
+      outboxRetryTimer = null
+    }
     loadingMessages.value = false
     useWsStore().disconnect(true)
   }
@@ -409,5 +502,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     toasts, latestHandshakedAgentId, ticketRefreshSeq, pendingInteractions, totalUnread, onlineAgentCount, pushToast, refreshAll,
     loadActiveChannelData, loadOlderMessages, loadMuseNativeTasks, selectChannel, openDmWithAgent, bindRealtime, handleWsEvent,
     teardownRealtime, upsertMessage, removeMessage, clearChannelMessages, dropChannelCache,
+    lastKnownMessageId, flushOutbox,
   }
 })

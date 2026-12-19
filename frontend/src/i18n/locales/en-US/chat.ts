@@ -259,5 +259,8 @@ export default {
   "chat.0258": "Reconnect",
   "chat.0259": "Up to 4 files per upload; taking the first 4",
   "chat.0260": "You are offline. Reconnecting when the network returns…",
-  "chat.0261": "Reconnected. Catching up on missed messages…"
+  "chat.0261": "Reconnected. Catching up on missed messages…",
+  "chat.0262": "{0} message(s) queued, will send when reconnected",
+  "chat.0263": "You are offline. Message queued for sending.",
+  "chat.0264": "A queued message failed to send and was removed: {0}"
 } as const

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue'
 import FeishuCard from '@/components/shared/FeishuCard.vue'
 import MessageBubble from '@/components/chat/MessageBubble.vue'
 import AgentAvatar from '@/components/shared/AgentAvatar.vue'
@@ -8,6 +8,7 @@ import SkeletonList from '@/components/shared/SkeletonList.vue'
 import YoloNoticePill from '@/components/shared/YoloNoticePill.vue'
 import OnboardingGuideCard from '@/components/chat/OnboardingGuideCard.vue'
 import { formatChatTime, formatDateDivider, localDayKey } from '@/utils/chatTime'
+import { computeVirtualWindow, estimateMessageHeight, prefixSums } from '@/utils/virtualWindow'
 import type { AgentOut, ChannelOut, InteractionOut, MessageOut, TaskOut } from '@/types/muse'
 
 const props = defineProps<{
@@ -51,6 +52,91 @@ let observer: ResizeObserver | null = null
 let stickToBottom = true
 let lastScrollTop = 0
 
+/**
+ * Message-list virtualization (#38): above the threshold only the
+ * viewport window (plus overscan) is in the DOM; spacers stand in for
+ * the rest using measured row heights where available. Below the
+ * threshold the list renders in full, exactly as before.
+ */
+const VIRTUAL_THRESHOLD = 90
+const DATE_DIVIDER_HEIGHT = 44
+const scrollTopState = ref(0)
+const viewportHeightState = ref(0)
+const measuredHeights = new Map<number, number>()
+const measuredVersion = ref(0)
+const virtualEnabled = computed(() => props.messages.length > VIRTUAL_THRESHOLD)
+const itemHeights = computed(() => {
+  void measuredVersion.value
+  return props.messages.map((msg, idx) => {
+    const measured = measuredHeights.get(msg.id)
+    if (measured !== undefined) return measured
+    const margin = idx === 0 ? 0 : isGrouped(idx) ? 4 : 16
+    return estimateMessageHeight(msg.content, msg.sender_type)
+      + margin + (showDateDivider(idx) ? DATE_DIVIDER_HEIGHT : 0)
+  })
+})
+const windowRange = computed(() => {
+  if (!virtualEnabled.value) {
+    return { start: 0, end: props.messages.length, topSpacer: 0, bottomSpacer: 0, totalHeight: 0 }
+  }
+  return computeVirtualWindow(
+    itemHeights.value, scrollTopState.value, viewportHeightState.value || 600, 800,
+  )
+})
+const visibleMessages = computed(() =>
+  props.messages
+    .slice(windowRange.value.start, windowRange.value.end)
+    .map((msg, i) => ({ msg, idx: windowRange.value.start + i })),
+)
+
+let measuring = false
+function measureRows() {
+  if (!virtualEnabled.value || measuring || !feedRef.value) return
+  measuring = true
+  try {
+    const feedTop = feedRef.value.getBoundingClientRect().top
+    const indexById = new Map(props.messages.map((m, i) => [m.id, i]))
+    let changed = false
+    let deltaAboveViewport = 0
+    for (const node of messageNodes()) {
+      if (!node.offsetHeight) continue
+      const id = Number(node.dataset.msgId)
+      const idx = indexById.get(id)
+      if (idx === undefined) continue
+      const marginTop = Number.parseFloat(getComputedStyle(node).marginTop) || 0
+      const height = node.offsetHeight + marginTop
+        + (showDateDivider(idx) ? DATE_DIVIDER_HEIGHT : 0)
+      const previous = itemHeights.value[idx]
+      if (Math.abs(height - (measuredHeights.get(id) ?? previous)) < 1) continue
+      measuredHeights.delete(id)
+      measuredHeights.set(id, height)
+      // Bound the cache on very long sessions (oldest measurements go
+      // first; those rows fall back to estimates until re-rendered).
+      while (measuredHeights.size > 3000) {
+        const oldest = measuredHeights.keys().next().value
+        if (oldest === undefined) break
+        measuredHeights.delete(oldest)
+      }
+      changed = true
+      // A row wholly above the viewport changing height shifts everything
+      // below it; compensate scroll so the visible anchor does not jump.
+      if (node.getBoundingClientRect().bottom <= feedTop + 1) {
+        deltaAboveViewport += height - previous
+      }
+    }
+    if (changed) {
+      measuredVersion.value += 1
+      if (deltaAboveViewport && !stickToBottom && feedRef.value) {
+        feedRef.value.scrollTop += deltaAboveViewport
+        scrollTopState.value = feedRef.value.scrollTop
+        lastScrollTop = feedRef.value.scrollTop
+      }
+    }
+  } finally {
+    measuring = false
+  }
+}
+
 const interactionByMessageId = computed(() => new Map(props.interactions.map((item) => [item.message_id, item])))
 const taskById = computed(() => new Map(props.tasks.map((item) => [item.id, item])))
 const agentById = computed(() => new Map(props.agents.map((item) => [item.id, item])))
@@ -88,6 +174,8 @@ function restoreAnchor(target = anchor) {
 function syncScrollState() {
   const feed = feedRef.value
   if (!feed) return
+  scrollTopState.value = feed.scrollTop
+  viewportHeightState.value = feed.clientHeight
   const distance = feed.scrollHeight - feed.scrollTop - feed.clientHeight
   const scrolledUp = feed.scrollTop < lastScrollTop - 2
   isNearBottom.value = distance < 120
@@ -111,19 +199,34 @@ function scrollToBottom(smooth = false) {
   stickToBottom = true
   anchor = null
   lastScrollTop = feed.scrollTop
+  scrollTopState.value = feed.scrollTop
+  viewportHeightState.value = feed.clientHeight
 }
 
 function scrollToTop() {
   const feed = feedRef.value
   if (!feed) return
+  scrollTopState.value = 0
   if (typeof feed.scrollTo === 'function') feed.scrollTo({ top: 0, behavior: 'smooth' })
   else feed.scrollTop = 0
 }
 
 function jumpToMessage(msgId: number) {
+  const idx = props.messages.findIndex((m) => m.id === msgId)
+  if (idx >= 0 && virtualEnabled.value
+    && (idx < windowRange.value.start || idx >= windowRange.value.end)) {
+    // Target is not rendered: move the window to its estimated offset
+    // first, then let scrollIntoView fine-tune once it exists.
+    const offset = prefixSums(itemHeights.value)[idx]
+    const target = Math.max(0, offset - (viewportHeightState.value || 600) / 2)
+    scrollTopState.value = target
+    stickToBottom = false
+    if (feedRef.value) feedRef.value.scrollTop = target
+  }
   nextTick(() => {
     const node = feedRef.value?.querySelector<HTMLElement>(`[data-msg-id="${msgId}"]`)
     node?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+    if (feedRef.value) scrollTopState.value = feedRef.value.scrollTop
   })
 }
 
@@ -133,6 +236,28 @@ const renderSignature = () => {
   const last = list[list.length - 1]
   return `${list.length}:${first?.id ?? 0}:${last?.id ?? 0}:${last?.content.length ?? 0}:${last?.sender_type ?? ''}`
 }
+
+let prependChannelId: number | null = null
+watch(
+  () => `${props.messages.length}:${props.messages[0]?.id ?? 0}`,
+  (signature, previous) => {
+    const channelId = props.channel?.id ?? null
+    const sameChannel = prependChannelId === channelId
+    prependChannelId = channelId
+    if (!previous || !sameChannel || !virtualEnabled.value || stickToBottom) return
+    const [length, firstId] = signature.split(':').map(Number)
+    const [prevLength, prevFirstId] = previous.split(':').map(Number)
+    if (length <= prevLength || firstId === prevFirstId) return
+    // Older messages prepended: shift the window by their height so the
+    // same messages stay rendered; restoreAnchor then fixes the exact
+    // scroll position against the real DOM.
+    const added = itemHeights.value
+      .slice(0, length - prevLength)
+      .reduce((sum, h) => sum + h, 0)
+    scrollTopState.value += added
+  },
+  { flush: 'pre' },
+)
 
 watch(renderSignature, async (signature, previous) => {
   const prevLength = Number(previous?.split(':')[0] ?? signature.split(':')[0])
@@ -154,6 +279,9 @@ watch(renderSignature, async (signature, previous) => {
 })
 
 watch(() => props.channel?.id, async () => {
+  // Render the tail window immediately instead of flashing the head of
+  // a long history before scrollToBottom runs.
+  scrollTopState.value = Number.MAX_SAFE_INTEGER
   isNearBottom.value = true
   showScrollTop.value = false
   unreadBelow.value = 0
@@ -166,9 +294,13 @@ watch(() => props.channel?.id, async () => {
 
 function onViewportResize() {
   if (!feedRef.value) return
+  viewportHeightState.value = feedRef.value.clientHeight
+  measureRows()
   if (stickToBottom) scrollToBottom(false)
   else restoreAnchor()
 }
+
+onUpdated(() => measureRows())
 
 onMounted(async () => {
   await nextTick()
@@ -208,12 +340,12 @@ function onQuote(msg: MessageOut) {
   emit('quote', { sender: msg.sender_type === 'human' ? props.ownerName : `@${msg.sender_name}`, content: msg.content })
 }
 
-defineExpose({ scrollToBottom, jumpToMessage, firstVisibleId: () => firstVisible()?.id ?? null, isNearBottom })
+defineExpose({ scrollToBottom, jumpToMessage, firstVisibleId: () => firstVisible()?.id ?? null, isNearBottom, renderedRange: () => ({ ...windowRange.value, total: props.messages.length }) })
 </script>
 <template>
   <div class="relative flex-1 min-h-0 flex flex-col min-w-0">
     <div ref="feedRef" data-testid="chat-feed" class="flex-1 min-w-0 w-full overflow-y-auto overflow-x-hidden overscroll-contain feishu-scroll px-3 sm:px-6 py-4 sm:py-5 chat-feed-bg" style="overflow-anchor: none" @scroll="syncScrollState">
-      <div ref="listRef" class="w-full max-w-[780px] mx-auto min-w-0">
+      <div ref="listRef" class="w-full max-w-[780px] mx-auto min-w-0" :class="{ 'virtual-list': virtualEnabled }">
         <div v-if="hasMoreMessages" class="text-center pb-4">
           <button :disabled="loadingOlder" class="px-3 py-1 rounded-full bg-[#F4F4F5] hover:bg-[#EAEAEF] text-[11px] text-[#52525B] font-medium disabled:opacity-50" @click="emit('loadOlder')">
             {{ loadingOlder ? $t('chat.0143') : $t('chat.0144') }}
@@ -228,7 +360,8 @@ defineExpose({ scrollToBottom, jumpToMessage, firstVisibleId: () => firstVisible
         />
         <SkeletonList v-else-if="loadingMessages && messages.length === 0" :rows="4" />
 
-        <template v-for="(msg, idx) in messages" :key="msg.id">
+        <div v-if="virtualEnabled && windowRange.topSpacer > 0" data-testid="virtual-top-spacer" aria-hidden="true" :style="{ height: `${windowRange.topSpacer}px` }" />
+        <template v-for="{ msg, idx } in visibleMessages" :key="msg.id">
           <div v-if="showDateDivider(idx)" class="flex items-center justify-center py-3">
             <span class="px-2.5 py-0.5 rounded-full bg-[#F4F4F5] text-[11px] text-[#8A8A93] font-medium">{{ formatDateDivider(msg.created_at) }}</span>
           </div>
@@ -293,6 +426,7 @@ defineExpose({ scrollToBottom, jumpToMessage, firstVisibleId: () => firstVisible
             </div>
           </div>
         </template>
+        <div v-if="virtualEnabled && windowRange.bottomSpacer > 0" data-testid="virtual-bottom-spacer" aria-hidden="true" :style="{ height: `${windowRange.bottomSpacer}px` }" />
       </div>
     </div>
 

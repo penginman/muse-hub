@@ -21,6 +21,11 @@ describe('ConnectionBanner', () => {
     expect(w.find('button').exists()).toBe(false)
   })
 
+  it('有待发送离线消息时即使已连接也显示待发数', () => {
+    const w = mount(ConnectionBanner, { props: { state: 'open', reconnecting: false, pendingCount: 3 } })
+    expect(w.text()).toContain('3 条消息待发送')
+  })
+
   it('延迟断线提示显示自动重连文案', () => {
     const w = mount(ConnectionBanner, { props: { state: 'reconnecting', reconnecting: true } })
     expect(w.text()).toContain('正在自动重连')

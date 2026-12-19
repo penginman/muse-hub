@@ -6,20 +6,51 @@ import { messageApi } from '@/api/messages'
 import { taskApi } from '@/api/tasks'
 import { ApiError } from '@/api/client'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useOutboxStore, isDefinitiveRejection } from '@/stores/outbox'
+import { useAuthStore } from '@/stores/auth'
 import type { MessageOut } from '@/types/muse'
 
 export function useWorkspaceActions() {
   const store = useWorkspaceStore()
 
-  async function onSendMessage(payload: { content: string; mode: 'chat' | 'discuss'; attachmentIds: string[]; onFail?: () => void }) {
+  async function onSendMessage(payload: { content: string; mode: 'chat' | 'discuss'; attachmentIds: string[]; onFail?: () => void; onQueued?: () => void }) {
     if (!store.activeChannelId) return
     const channelId = store.activeChannelId
+    const outbox = useOutboxStore()
+    const queue = (attempted: boolean) => {
+      outbox.enqueue({
+        channelId,
+        content: payload.content,
+        mode: payload.mode,
+        attachmentIds: payload.attachmentIds,
+        baselineMessageId: store.lastKnownMessageId(channelId),
+        attempted,
+        owner: useAuthStore().user?.username,
+      })
+      payload.onQueued?.()
+      store.pushToast(i18nText('chat.0263'), 'info')
+    }
+    // Offline, or earlier messages for this channel are still queued:
+    // join the FIFO instead of overtaking them.
+    if ((typeof navigator !== 'undefined' && navigator.onLine === false)
+      || outbox.pendingForChannel(channelId) > 0) {
+      queue(false)
+      void store.flushOutbox()
+      return
+    }
     try {
       const sent = await channelApi.postMessage(channelId, payload.content, payload.mode, payload.attachmentIds)
       store.upsertMessage(channelId, sent)
     } catch (err) {
-      payload.onFail?.()
-      store.pushToast(err instanceof ApiError ? err.message : i18nText("common.0039"), 'error')
+      if (isDefinitiveRejection(err)) {
+        payload.onFail?.()
+        store.pushToast(err instanceof ApiError ? err.message : i18nText("common.0039"), 'error')
+        return
+      }
+      // Network/5xx: the message may or may not have landed. Queue it as
+      // attempted so the flush reconciles before resending (no dupes).
+      queue(true)
+      void store.flushOutbox()
     }
   }
 

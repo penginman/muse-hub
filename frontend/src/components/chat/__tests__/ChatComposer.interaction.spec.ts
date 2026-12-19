@@ -273,6 +273,21 @@ describe('ChatComposer 输入与多频道隔离', () => {
     wrapper.unmount()
   })
 
+  it('离线入队回调 onQueued 清草稿并解除发送锁', async () => {
+    const wrapper = mount(ChatComposer, { props: { channel: channel(1), channelMembers: [agent] } })
+    await wrapper.get('textarea').setValue('离线排队消息')
+    await wrapper.get('[aria-label="发送消息"]').trigger('click')
+    const payload = (wrapper.emitted('send') as unknown[][])[0][0] as { onQueued?: () => void }
+    expect(typeof payload.onQueued).toBe('function')
+    payload.onQueued!()
+    await flushPromises()
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('')
+    // Sending lock released: typing again re-enables send.
+    await wrapper.get('textarea').setValue('下一条')
+    expect(wrapper.get('[aria-label="发送消息"]').attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
   it('一次选择 5 个文件时提示上限并只上传前 4 个', async () => {
     const wrapper = mount(ChatComposer, { props: { channel: channel(1), channelMembers: [agent] } })
     const files = ['a', 'b', 'c', 'd', 'e'].map((name) => new File(['x'], `${name}.png`, { type: 'image/png' }))
