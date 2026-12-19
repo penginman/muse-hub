@@ -5,8 +5,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.security import hash_password
-from app.models.base import utcnow
 from app.models import Agent, AgentRun, Channel, User
+from app.services import run_service
 
 
 def ensure_default_admin(db: Session) -> None:
@@ -37,9 +37,9 @@ def recover_orphaned_runs(db: Session) -> int:
     """Fail runs left running by a restart and release their busy agents."""
     runs = list(db.scalars(select(AgentRun).where(AgentRun.status == "running")).all())
     for run in runs:
-        run.status = "failed"
-        run.finished_at = utcnow()
-        run.error_detail = "server_restarted"
+        run_service.transition(
+            db, run, "failed", expected="running",
+            reason="server_restarted", actor="bootstrap")
     agents = list(db.scalars(select(Agent).where(Agent.status.in_(("working", "thinking")))).all())
     for agent in agents:
         agent.status = "idle"

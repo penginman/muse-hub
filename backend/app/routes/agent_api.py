@@ -123,7 +123,7 @@ async def complete_ticket(
         raise NotFoundError("任务单不存在")
     if task.assignee_agent_id != agent.id:
         raise ForbiddenError("只能回写自己的任务单")
-    if task.status not in ("pending", "running"):
+    if task.status not in ("pending", "running", "rejected"):
         # Never report success for a completion that cannot take effect.
         raise ConflictError(
             f"任务单当前状态 {task.status}，不在可完成状态")

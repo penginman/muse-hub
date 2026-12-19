@@ -37,7 +37,7 @@ const showArchivedHub = ref(false)
 const pending = ref('')
 function matchesFilter(t: TaskOut, key: TaskFilter): boolean {
   if (key === 'all') return true
-  if (key === 'active') return t.status === 'pending' || t.status === 'running'
+  if (key === 'active') return t.status === 'pending' || t.status === 'running' || t.status === 'rejected'
   if (key === 'review') return t.status === 'waiting_human'
   if (key === 'done') return t.status === 'done'
   return t.status === 'failed' || t.status === 'cancelled'
@@ -46,14 +46,14 @@ function filterCount(key: TaskFilter): number {
   return props.tasks.filter((t) => matchesFilter(t, key)).length
 }
 const filteredTasks = computed(() => props.tasks.filter((t) => matchesFilter(t, statusFilter.value)))
-const activeHubTasks = computed(() => filteredTasks.value.filter((t) => ['pending', 'running', 'waiting_human'].includes(t.status)))
-const archivedHubTasks = computed(() => filteredTasks.value.filter((t) => !['pending', 'running', 'waiting_human'].includes(t.status)))
+const activeHubTasks = computed(() => filteredTasks.value.filter((t) => ['pending', 'running', 'waiting_human', 'rejected'].includes(t.status)))
+const archivedHubTasks = computed(() => filteredTasks.value.filter((t) => !['pending', 'running', 'waiting_human', 'rejected'].includes(t.status)))
 const assignableAgents = computed(() => sortAgentsForAssignment(props.agents))
 
 function hubStatusText(t: TaskOut): string {
   if (t.status === 'running') return i18nText("tasks.0338", { 0: t.progress })
   if (t.status === 'waiting_human' && t.review_mode === 'human') return i18nText("tasks.0336")
-  const map: Record<TaskOut['status'], string> = { pending: i18nText("tasks.0058"), running: i18nText("tasks.0057"), waiting_human: i18nText("tasks.0414"), done: i18nText("tasks.0236"), failed: i18nText("tasks.0339"), cancelled: i18nText("common.0005") }
+  const map: Record<TaskOut['status'], string> = { pending: i18nText("tasks.0058"), running: i18nText("tasks.0057"), waiting_human: i18nText("tasks.0414"), rejected: i18nText("tasks.0416"), done: i18nText("tasks.0236"), failed: i18nText("tasks.0339"), cancelled: i18nText("common.0005") }
   return map[t.status] || t.status
 }
 function toggleTask(taskId: number) {

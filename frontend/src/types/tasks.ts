@@ -40,7 +40,7 @@ export interface TaskOut {
   acceptance_criteria: string[]
   required_tags: string[]
   assignee_agent_id: number | null
-  status: 'pending' | 'running' | 'waiting_human' | 'done' | 'failed' | 'cancelled'
+  status: 'pending' | 'running' | 'waiting_human' | 'rejected' | 'done' | 'failed' | 'cancelled'
   priority: 'low' | 'normal' | 'high' | 'urgent'
   progress: number
   current_step: string | null

@@ -10,7 +10,7 @@ from app.models import Agent, AgentRun, AgentRunStep, Channel, ChannelMember, In
 from app.models.base import utcnow
 from app.realtime.hub import manager
 from app.schemas.bridge import AgentMessageIn, HandshakeIn, HeartbeatIn, TaskCompleteIn, TaskProgressIn
-from app.services import agent_avatar_service, agent_memory_service, channel_service, context_service, discussion_service, interaction_service, router_service, secret_service, task_service, task_ticket_service
+from app.services import agent_avatar_service, agent_memory_service, channel_service, context_service, discussion_service, interaction_service, router_service, run_service, secret_service, task_service, task_ticket_service
 
 HEARTBEAT_INTERVAL_SECONDS = 30
 POLL_TIMEOUT_SECONDS = 25
@@ -26,6 +26,7 @@ def agent_summary(agent: Agent) -> dict:
         "transport": agent.transport,
         "handshaked_at": agent.handshaked_at,
         "current_task_id": agent.current_task_id,
+        "current_run_id": agent.current_run_id,
         "current_step": agent.current_step,
         "progress": agent.progress,
         "last_heartbeat_at": agent.last_heartbeat_at,
@@ -147,6 +148,7 @@ async def broadcast_agent_status(db: Session, agent: Agent) -> None:
         "handle": agent.handle,
         "status": agent.status,
         "current_task_id": agent.current_task_id,
+        "current_run_id": agent.current_run_id,
         "current_step": agent.current_step,
         "progress": agent.progress,
         "last_heartbeat_at": agent.last_heartbeat_at,
@@ -236,12 +238,9 @@ def _deliver_runs(db: Session, runs: list[AgentRun]) -> list[int]:
     """Mark delivered queued runs running once; return seen-acked trigger ids."""
     started = []
     for run in runs:
-        claim = db.execute(
-            update(AgentRun)
-            .where(AgentRun.id == run.id, AgentRun.status == "queued")
-            .values(status="running", started_at=utcnow())
-        )
-        if claim.rowcount:
+        claim = run_service.transition(
+            db, run, "running", expected="queued", actor="bridge")
+        if claim is not None:
             started.append(run)
     db.commit()
     seen_ids: list[int] = []
@@ -356,10 +355,11 @@ def claim_task(db: Session, task_id: int, agent: Agent) -> dict:
     """CAS-claim a task and mark its queued run as running."""
     task = _task_for_agent(db, task_id, agent)
     claimed, token = task_service.claim_task(db, task.id, agent.id)
-    db.execute(
-        update(AgentRun)
-        .where(AgentRun.task_id == task.id, AgentRun.agent_id == agent.id, AgentRun.status == "queued")
-        .values(status="running", started_at=utcnow())
+    run_service.transition_where(
+        db,
+        [AgentRun.task_id == task.id, AgentRun.agent_id == agent.id,
+         AgentRun.status == "queued"],
+        "running", actor="bridge",
     )
     agent.status = "working"
     agent.current_task_id = task.id
@@ -432,19 +432,24 @@ def complete_task(db: Session, task_id: int, agent: Agent, payload: TaskComplete
     run = db.scalar(
         select(AgentRun).where(AgentRun.task_id == task.id, AgentRun.agent_id == agent.id).order_by(AgentRun.id.desc())
     )
+    owns = run is None or run_service.owns_agent(db, agent.id, run.id)
     if run is not None:
-        db.execute(update(AgentRun).where(AgentRun.id == run.id).values(
-            status="waiting_approval" if needs_review else target_status,
-            finished_at=None if needs_review else utcnow(),
-            error_detail=payload.error_detail,
-        ))
+        # CAS only: a cancelled/interrupted run is terminal and a late
+        # completion must never resurrect it.
+        run_service.transition(
+            db, run,
+            "waiting_approval" if needs_review else target_status,
+            expected=run_service.ACTIVE_STATUSES,
+            actor=agent.handle, error_detail=payload.error_detail,
+        )
         db.add(AgentRunStep(
             run_id=run.id, step_no=_next_step_no(db, run.id), kind="message",
             detail_json=json.dumps({"result_summary": result_text, "status": target_status}, ensure_ascii=False),
         ))
-    agent.status = "waiting_human" if needs_review else "idle"
-    agent.current_task_id = task.id if needs_review else None
-    agent.current_step = "等待主人验收交付" if needs_review else "任务完成"
+    if owns:
+        agent.status = "waiting_human" if needs_review else "idle"
+        agent.current_task_id = task.id if needs_review else None
+        agent.current_step = "等待主人验收交付" if needs_review else "任务完成"
     db.commit()
     db.refresh(task)
     if target_status == "done":
@@ -490,8 +495,8 @@ def post_message(
             raise ConflictError("任务与频道或智能体不匹配")
     if run_id is not None:
         named_run = db.get(AgentRun, run_id)
-        if named_run is not None and named_run.status in ("cancelled", "interrupted"):
-            raise ConflictError("该 run 已被打断或取消，迟到回复不再发布")
+        if named_run is not None and named_run.status in run_service.TERMINAL_STATUSES:
+            raise ConflictError("该 run 已结束，迟到回复不再发布")
     latest_run = _resolve_active_run(db, agent.id, channel.id, run_id)
     trigger = db.get(Message, latest_run.trigger_message_id) if latest_run is not None else None
     hop_count = (trigger.hop_count + 1) if trigger is not None else 1
@@ -516,12 +521,28 @@ def post_message(
     )
     db.add(message)
     db.flush()
+    if latest_run is not None:
+        # Publish admission before routing commits anything: claim the
+        # run's terminal transition in the same transaction as the
+        # message.  Losing to a cancel that landed mid-publish rolls the
+        # message back instead of posting a stopped reply.
+        closed = run_service.transition(
+            db, latest_run, "done", expected=run_service.ACTIVE_STATUSES,
+            actor=agent.handle)
+        if closed is None:
+            db.rollback()
+            raise ConflictError("该 run 已被打断或取消，迟到回复不再发布")
     result = router_service.route_message(db, channel, message, "chat")
     if leading_emojis and trigger is not None and content != payload.content:
         result["seen_reaction_message_id"] = trigger.id
     avatar = agent_avatar_service.process_message_marker(db, message, agent)
     if avatar is not None:
         result["agent_avatar_update"] = avatar
+    if latest_run is not None:
+        db.add(AgentRunStep(
+            run_id=latest_run.id, step_no=_next_step_no(db, latest_run.id), kind="message",
+            detail_json=json.dumps({"message_id": message.id, "content": payload.content}, ensure_ascii=False),
+        ))
     db.commit()  # marker rollback must never lose the source message
     tickets = task_ticket_service.process_message_markers(db, channel, message, agent)
     if tickets["created"] or tickets["updated"]:
@@ -532,18 +553,6 @@ def post_message(
         result["ticket_feedback_message_ids"] = tickets["feedback_message_ids"]
     context_item = None
     if latest_run is not None:
-        db.execute(
-            update(AgentRun)
-            .where(
-                AgentRun.id == latest_run.id,
-                AgentRun.status.in_(("queued", "running", "waiting_approval")),
-            )
-            .values(status="done", finished_at=utcnow())
-        )
-        db.add(AgentRunStep(
-            run_id=latest_run.id, step_no=_next_step_no(db, latest_run.id), kind="message",
-            detail_json=json.dumps({"message_id": message.id, "content": payload.content}, ensure_ascii=False),
-        ))
         context_item = discussion_service.finalize_discussion(db, latest_run, agent, message)
     db.commit()
     db.refresh(message)

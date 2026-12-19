@@ -10,8 +10,8 @@ from sqlalchemy.orm import Session
 from app.models import Agent, AgentRun, Channel, ChannelMember, Message, RoutingDecision, Task, User
 from app.models.base import utcnow
 from app.schemas.message import MessageCreate
-from app.services import channel_service, media_service, supervisor_service
-from app.services.muse_direct.cancellation import interrupt_agent
+from app.services import channel_service, media_service, run_service, supervisor_service
+from app.services.muse_direct.cancellation import interrupt_run
 
 MENTION_RE = re.compile(r"(?<![\w@])@([a-zA-Z0-9][a-zA-Z0-9_-]*)")
 PURE_ACK_RE = re.compile(
@@ -104,24 +104,18 @@ def _create_runs(
             continue
         exists = db.scalar(
             select(AgentRun.id).where(
-                AgentRun.trigger_message_id == message.id, AgentRun.agent_id == agent.id
+                AgentRun.trigger_message_id == message.id, AgentRun.agent_id == agent.id,
+                AgentRun.status.in_(run_service.ACTIVE_STATUSES),
             )
         )
         cooling_down = message.sender_type == "agent" and _recent_agent_run(db, channel.id, agent.id)
         if exists is not None or cooling_down:
             continue
-        run = AgentRun(
-            channel_id=channel.id,
-            trigger_message_id=message.id,
-            agent_id=agent.id,
-            trigger_type=trigger_type,
-            status="queued",
+        created.append(run_service.queue_run(
+            db, channel_id=channel.id, trigger_message_id=message.id,
+            agent_id=agent.id, trigger_type=trigger_type,
             hop_count=message.hop_count,
-        )
-        db.add(run)
-        created.append(run)
-    if created:
-        db.flush()
+        ))
     return created
 
 
@@ -211,15 +205,10 @@ def _interrupt_supervisor_chat(
     ).all())
     snapshots: list[dict] = []
     for run in running:
-        claimed = db.execute(
-            update(AgentRun)
-            .where(AgentRun.id == run.id, AgentRun.status == "running")
-            .values(
-                status="interrupted", finished_at=utcnow(),
-                error_detail="interrupted_by_admin",
-            )
-        )
-        if claimed.rowcount:
+        claimed = run_service.transition(
+            db, run, "interrupted", expected="running",
+            reason="interrupted_by_admin", actor="admin")
+        if claimed is not None:
             snapshots.append({
                 "run_id": run.id, "agent_id": run.agent_id,
                 "trigger_message_id": run.trigger_message_id,
@@ -270,7 +259,7 @@ def _route_dm(db: Session, channel: Channel, message: Message, human_interrupt: 
     )
     db.commit()
     for item in interrupted:
-        interrupt_agent(item["agent_id"])
+        interrupt_run(item["run_id"])
     return {
         "triggered_agent_ids": [run.agent_id for run in runs],
         "routing_strategy": "dm",
@@ -310,7 +299,7 @@ def _recent_task_target(db: Session, channel_id: int, pairs: list[tuple[Agent, C
         select(Task.assignee_agent_id)
         .where(
             Task.channel_id == channel_id,
-            Task.status.in_(("pending", "running", "waiting_human")),
+            Task.status.in_(("pending", "running", "waiting_human", "rejected")),
             Task.updated_at >= cutoff,
             Task.assignee_agent_id.is_not(None),
         )
@@ -489,7 +478,7 @@ def route_message(
     decision = _write_decision(db, channel, message, strategy, candidates, [run.agent_id for run in runs], reason)
     db.commit()
     for item in interrupted:
-        interrupt_agent(item["agent_id"])
+        interrupt_run(item["run_id"])
     return {
         "triggered_agent_ids": [run.agent_id for run in runs],
         "routing_strategy": strategy,

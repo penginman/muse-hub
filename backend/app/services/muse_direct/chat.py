@@ -1,5 +1,6 @@
 """Chat streaming, rich replies and progress translation for Meta Muse."""
 
+import inspect
 import json
 import logging
 import os
@@ -110,9 +111,11 @@ class RichReply(str):
         return instance
 
 def send_message(agent, text: str, session_id: str | None = None, timeout: float | None = None,
-                 on_progress: Callable[[str], None] | None = None) -> str:
+                 on_progress: Callable[[str], None] | None = None,
+                 cancel_event=None) -> str:
     """Send through the rich path while preserving the legacy string return."""
-    rich = send_message_rich(agent, text, session_id=session_id, timeout=timeout, on_progress=on_progress)
+    rich = send_message_rich(agent, text, session_id=session_id, timeout=timeout,
+                             on_progress=on_progress, cancel_event=cancel_event)
     return RichReply(str(rich.get("text") or ""), rich)
 
 def list_chat_events(agent, session_id: str | None = None, limit: int = 30) -> list[dict]:
@@ -620,9 +623,11 @@ def _await_rich(gateway, baseline: int, scope: dict, timeout: float,
     raise MuseTimeoutError("等待 Meta Muse 回复超时")
 
 def _send_rich_once(agent, params: dict, scope: dict, timeout: float, use_pool: bool,
-                    on_progress: Callable[[str], None] | None = None) -> dict:
+                    on_progress: Callable[[str], None] | None = None,
+                    cancel_evt=None) -> dict:
     """Send one message and stream subscription deltas while awaiting the reply."""
-    cancel_evt = _active_cancel_event(getattr(agent, "id", None))
+    if cancel_evt is not None and cancel_evt.is_set():
+        raise MuseCancelledError("已手动停止生成")
     inbox = _DeltaInbox(agent, timeout, scope.get("session_id")).start()
     try:
         inbox.ready.wait(4.0)
@@ -637,7 +642,7 @@ def _send_rich_once(agent, params: dict, scope: dict, timeout: float, use_pool: 
 
 def send_message_rich(agent, text: str, session_id: str | None = None, timeout: float | None = None,
                       on_progress: Callable[[str], None] | None = None,
-                      in_reply_to: str | None = None) -> dict:
+                      in_reply_to: str | None = None, cancel_event=None) -> dict:
     """Send a chat message and return text, option widgets, files, card and seq."""
     if timeout is None:
         timeout = settings.muse_reply_idle_timeout_seconds
@@ -648,16 +653,25 @@ def send_message_rich(agent, text: str, session_id: str | None = None, timeout: 
     if session_id:
         params["session_id"] = session_id
     aid = getattr(agent, "id", None)
-    cancel_evt = _begin_cancel_event(aid)
+    # A per-run token registered at claim time wins; only run-less sends
+    # (openai-compat, secret delivery) fall back to the agent-scoped token.
+    own_token = cancel_event is None
+    cancel_evt = _begin_cancel_event(aid) if own_token else cancel_event
+    once_kwargs = {"on_progress": on_progress}
+    if "cancel_evt" in inspect.signature(_send_rich_once).parameters:
+        once_kwargs["cancel_evt"] = cancel_evt
     try:
         try:
-            return _send_rich_once(agent, params, scope, timeout, use_pool=True, on_progress=on_progress)
+            return _send_rich_once(agent, params, scope, timeout, use_pool=True,
+                                   **once_kwargs)
         except MuseDirectError as err:
             if isinstance(err, (MuseAuthError, MuseCancelledError, MuseTimeoutError)):
                 raise
-            return _send_rich_once(agent, params, scope, timeout, use_pool=False, on_progress=on_progress)
+            return _send_rich_once(agent, params, scope, timeout, use_pool=False,
+                                   **once_kwargs)
     finally:
-        _clear_cancel_event(aid, cancel_evt)
+        if own_token:
+            _clear_cancel_event(aid, cancel_evt)
 
 def cancel_chat(agent, session_id: str | None = None) -> dict:
     """Ask Meta Muse to abort the current generation without blocking on the chat lock."""

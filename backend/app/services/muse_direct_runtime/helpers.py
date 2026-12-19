@@ -15,7 +15,7 @@ from app.core.db import SessionLocal
 from app.models.base import utcnow
 from app.models import Agent, AgentRun, AgentRunStep, Channel, ChannelMember, Task
 from app.realtime.hub import manager
-from app.services import cloud_login_cdp, discussion_service, muse_direct_client, session_binding_service
+from app.services import cloud_login_cdp, discussion_service, muse_direct_client, run_service, session_binding_service
 from app.services.error_text import is_transient_error
 from app.services.muse_direct_runtime.state import PROGRESS_STEP_LIMIT, REFRESH_COOLDOWN_SECONDS, _refresh_cooldown, logger
 
@@ -59,11 +59,12 @@ def _next_queued_run(db, agent_id: int) -> AgentRun | None:
             started = started.replace(tzinfo=timezone.utc)
         cap = settings.muse_reply_max_seconds + settings.muse_reply_idle_timeout_seconds
         if started is not None and utcnow() - started > timedelta(seconds=cap):
-            running.status = "failed"
-            running.finished_at = utcnow()
-            running.error_detail = "background_run_stale"
+            owns = run_service.owns_agent(db, agent_id, running.id)
+            run_service.transition(
+                db, running, "failed", expected="running",
+                reason="background_run_stale", actor="direct_runner")
             agent = db.get(Agent, agent_id)
-            if agent is not None and agent.status in ("working", "thinking", "waiting_human"):
+            if owns and agent is not None and agent.status in ("working", "thinking", "waiting_human"):
                 agent.status = "idle"
                 agent.current_task_id = None
                 agent.current_step = "后台任务超时未回，已释放队列"
@@ -77,7 +78,7 @@ def _next_queued_run(db, agent_id: int) -> AgentRun | None:
         .where(
             AgentRun.agent_id == agent_id,
             AgentRun.status == "queued",
-            or_(AgentRun.task_id.is_(None), Task.status == "pending"),
+            or_(AgentRun.task_id.is_(None), Task.status.in_(("pending", "rejected"))),
         )
         .order_by(AgentRun.priority.desc(), AgentRun.id.asc())
         .limit(1)
@@ -232,21 +233,30 @@ def _progress_callback(loop, channel_id: int, agent: Agent, run_id: int | None =
             pass
     return report
 
-def _supports_progress(send_callable) -> bool:
-    """Return whether a send callable accepts the optional on_progress keyword."""
+def _supports_kwarg(send_callable, name: str) -> bool:
+    """Return whether a send callable accepts the named keyword argument."""
     try:
         params = inspect.signature(send_callable).parameters
     except (TypeError, ValueError):
         return False
-    return "on_progress" in params or any(
+    return name in params or any(
         param.kind is inspect.Parameter.VAR_KEYWORD for param in params.values()
     )
 
-async def _send_direct(snapshot, prompt: str, session_id: str | None, on_progress=None):
+
+def _supports_progress(send_callable) -> bool:
+    return _supports_kwarg(send_callable, "on_progress")
+
+async def _send_direct(snapshot, prompt: str, session_id: str | None, on_progress=None,
+                       cancel_event=None):
     """Send one prompt with the required 1.5s transient-failure retry."""
     send_callable = muse_direct_client.send_message
     extra = {"on_progress": on_progress} if on_progress is not None and _supports_progress(send_callable) else {}
+    if cancel_event is not None and _supports_kwarg(send_callable, "cancel_event"):
+        extra["cancel_event"] = cancel_event
     for attempt in (1, 2):
+        if cancel_event is not None and cancel_event.is_set():
+            raise muse_direct_client.MuseCancelledError("已手动停止生成")
         try:
             return await asyncio.to_thread(
                 send_callable, snapshot, prompt, session_id=session_id, **extra

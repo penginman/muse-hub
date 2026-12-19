@@ -1,6 +1,7 @@
 """Execution lifecycle for one direct Muse agent run."""
 
 import asyncio
+import inspect
 import json
 from contextlib import suppress
 from types import SimpleNamespace
@@ -13,7 +14,7 @@ from app.models import Agent, AgentRun, Channel, ChannelMember, Message, Task
 from app.models.base import utcnow
 from app.realtime.hub import manager
 from app.schemas.bridge import AgentMessageIn, TaskCompleteIn
-from app.services import agent_memory_service, bridge_service, context_service, discussion_service, error_text, muse_direct_client, notification_service, rules_service, session_binding_service, shared_workspace_service, task_service, task_ticket_service
+from app.services import agent_memory_service, bridge_service, context_service, discussion_service, error_text, muse_direct_client, notification_service, rules_service, run_service, session_binding_service, shared_workspace_service, task_service, task_ticket_service
 from app.services.muse_direct_runtime.attachments import _save_vm_attachments, _stage_trigger_attachments, sniff_reply_vm_files
 from app.services.muse_direct_runtime.helpers import _add_step, _ensure_channel_session, _ensure_member, _progress_callback, _reply_rich, _send_direct
 from app.services.muse_direct_runtime.prompting import _bootstrap_hash, _build_prompt, _channel_roster, interrupted_instruction
@@ -22,10 +23,9 @@ from app.services.muse_direct_runtime.state import _session_seen_seq, logger
 
 def _prepare_run(db, run: AgentRun, agent: Agent) -> tuple[object, str, Message | None, dict, str] | None:
     """CAS-claim a queued run and mark it running; return None if already claimed."""
-    claim = db.execute(update(AgentRun).where(AgentRun.id == run.id, AgentRun.status == "queued").values(
-        status="running", started_at=utcnow()
-    ))
-    if claim.rowcount == 0:
+    claim = run_service.transition(
+        db, run, "running", expected="queued", actor="direct_runner")
+    if claim is None:
         db.rollback()
         return None
     trigger = db.get(Message, run.trigger_message_id)
@@ -279,14 +279,15 @@ async def _finish_success(db, run: AgentRun, agent: Agent, task, lease_token: st
             db, task.id, agent,
             TaskCompleteIn(lease_token=lease_token, status="done", result_summary=text[:2000]),
         )
-    else:
+    elif run_service.owns_agent(db, agent.id, run.id):
         agent.status = "idle"
         agent.current_task_id = None
         agent.current_step = "回复完成"
         agent.progress = 100
-    db.execute(update(AgentRun).where(AgentRun.id == run.id, AgentRun.status == "running").values(
-        status="done", finished_at=utcnow()
-    ))
+    # post_message already claimed done for text replies; emoji-only
+    # replies close here.  Either way the CAS is the single writer.
+    run_service.transition(
+        db, run, "done", expected="running", actor="direct_runner")
     _add_step(db, run.id, "message", {
         "message_id": message.id, "transport": "muse_direct",
         "choices": len(meta.get("choices") or []), "attachments": len(meta.get("attachments") or []),
@@ -325,12 +326,11 @@ async def _fail_run(db, run_id: int, agent_id: int, detail: str, auth_failed: bo
     if run is None or agent is None:
         return
     safe_detail = error_text.safe_user_error(detail, limit=240)
-    res = db.execute(
-        update(AgentRun)
-        .where(AgentRun.id == run.id, AgentRun.status.in_(("queued", "running")))
-        .values(status="failed", finished_at=utcnow(), error_detail=safe_detail)
-    )
-    if res.rowcount == 0:
+    owns = run_service.owns_agent(db, agent.id, run.id)
+    res = run_service.transition(
+        db, run, "failed", expected=("queued", "running"),
+        actor="direct_runner", error_detail=safe_detail)
+    if res is None:
         db.rollback()
         return
     was_auth_expired = agent.status == "auth_expired"
@@ -342,9 +342,10 @@ async def _fail_run(db, run_id: int, agent_id: int, detail: str, auth_failed: bo
                 lease_token=None, lease_expires_at=None,
             )
     notice = _failure_notice(db, run, agent, safe_detail)
-    agent.status = "auth_expired" if auth_failed else "idle"
-    agent.current_task_id = None
-    agent.current_step = "Muse Cookie 已失效" if auth_failed else "执行失败"
+    if owns or auth_failed:
+        agent.status = "auth_expired" if auth_failed else "idle"
+        agent.current_task_id = None
+        agent.current_step = "Muse Cookie 已失效" if auth_failed else "执行失败"
     db.commit()
     db.refresh(run)
     await manager.broadcast(run.channel_id, "agent.run", task_service.run_to_dict(run))
@@ -403,6 +404,25 @@ async def _prepare_prompt(db, run, agent, task, trigger, context, roster):
     return prompt, session_id, session_key, context_hash, scope
 
 
+async def _land_cancelled(db, run: AgentRun, agent: Agent) -> None:
+    """取消异常落终态: CAS a signalled run cancelled if stop left it active."""
+    owns = run_service.owns_agent(db, agent.id, run.id)
+    moved = run_service.transition(
+        db, run.id, "cancelled", expected=("running", "waiting_approval"),
+        reason="user_stopped", actor="direct_runner")
+    if moved is None:
+        return
+    if owns:
+        agent.status = "idle"
+        agent.current_task_id = None
+        agent.current_step = "已手动停止"
+        agent.progress = 0
+    db.commit()
+    await manager.broadcast(run.channel_id, "agent.run",
+                            task_service.run_to_dict(moved))
+    await bridge_service.broadcast_agent_status(db, agent)
+
+
 async def process_run(run_id: int, agent_id: int) -> None:
     """Process one direct run end to end without blocking the event loop."""
     with SessionLocal() as db:
@@ -410,10 +430,14 @@ async def process_run(run_id: int, agent_id: int) -> None:
         agent = db.get(Agent, agent_id)
         if run is None or agent is None or run.status != "queued":
             return
+        cancel_event = None
         try:
             prepared = _prepare_run(db, run, agent)
             if prepared is None:
                 return
+            # Register the per-run token at claim time so a stop during
+            # prompt preparation is seen before anything is sent.
+            cancel_event = muse_direct_client.register_cancel_event(run.id, agent.id)
             task, lease_token, trigger, context, roster = prepared
             if trigger is not None:
                 db.refresh(trigger)
@@ -435,8 +459,17 @@ async def process_run(run_id: int, agent_id: int) -> None:
                 asyncio.create_task(_lease_heartbeat(task.id, lease_token))
                 if task.id is not None and lease_token else None
             )
+            # Sending前复查: a stop that landed during preparation must
+            # not let this prompt out (DB state + token, either wins).
+            db.expire(run, ["status"])
+            if run.status != "running" or cancel_event.is_set():
+                raise muse_direct_client.MuseCancelledError("已手动停止生成")
+            release_connection(db)  # recheck checked a connection back out
+            send_kwargs = {"on_progress": on_progress}
+            if "cancel_event" in inspect.signature(_send_direct).parameters:
+                send_kwargs["cancel_event"] = cancel_event
             try:
-                reply = await _send_direct(snapshot, prompt, session_id, on_progress=on_progress)
+                reply = await _send_direct(snapshot, prompt, session_id, **send_kwargs)
             finally:
                 if lease_heartbeat is not None:
                     lease_heartbeat.cancel()
@@ -452,6 +485,7 @@ async def process_run(run_id: int, agent_id: int) -> None:
         except muse_direct_client.MuseCancelledError:
             db.rollback()
             logger.info("muse_direct run %s cancelled cleanly for @%s", run_id, agent.handle)
+            await _land_cancelled(db, run, agent)
         except muse_direct_client.MuseAuthError as error:
             db.rollback()
             logger.warning("muse_direct auth expired for @%s: %s", agent.handle, error)
@@ -460,6 +494,9 @@ async def process_run(run_id: int, agent_id: int) -> None:
             db.rollback()
             logger.exception("muse_direct run %s failed: %s", run_id, error)
             await _fail_run(db, run_id, agent_id, error_text._safe_error_summary(error))
+        finally:
+            if cancel_event is not None:
+                muse_direct_client.clear_cancel_event(run_id, cancel_event)
 
 
 __all__ = [

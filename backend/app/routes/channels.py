@@ -378,10 +378,11 @@ async def stop_generating(
 
     body = payload or StopGeneratingRequest()
     queued, snapshots = channel_service.stop_generating(db, channel_id, body.agent_id)
-    interrupted: set[int] = set()
+    # Per-run cancellation: signal exactly the runs confirmed cancelled
+    # above.  No agent-wide fallback — it could kill a successor run or
+    # a run in another channel that this stop never touched.
     for item in snapshots:
-        muse_direct_runner.interrupt_agent(item["agent_id"])
-        interrupted.add(item["agent_id"])
+        muse_direct_runner.interrupt_run(item["run_id"])
         await _cancel_remote_run(item)
         await manager.broadcast(channel_id, "agent.run", {
             "id": item["run_id"], "agent_id": item["agent_id"], "status": "cancelled",
@@ -389,14 +390,6 @@ async def stop_generating(
         await manager.broadcast(channel_id, "agent.status", {
             "agent_id": item["agent_id"], "status": "idle", "current_step": "已手动停止",
         })
-    if body.agent_id is not None and body.agent_id not in interrupted:
-        muse_direct_runner.interrupt_agent(body.agent_id)
-    elif not snapshots:
-        from sqlalchemy import select
-        from app.models import ChannelMember
-
-        for aid in db.scalars(select(ChannelMember.agent_id).where(ChannelMember.channel_id == channel_id)).all():
-            muse_direct_runner.interrupt_agent(aid)
     cancelled_ids = queued + [snapshot["run_id"] for snapshot in snapshots]
     return {"data": {"channel_id": channel_id, "cancelled_run_ids": cancelled_ids}}
 

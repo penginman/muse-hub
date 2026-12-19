@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.core.db import SessionLocal, release_connection
 from app.models import Agent, AgentRun, Channel, ChannelMember, Message
 from app.models.base import utcnow
-from app.services import agent_avatar_service, agent_memory_service, bridge_service, muse_direct_client, notification_service, router_service, shared_workspace_service, task_ticket_service
+from app.services import agent_avatar_service, agent_memory_service, bridge_service, muse_direct_client, notification_service, router_service, run_service, shared_workspace_service, task_ticket_service
 from app.services.muse_direct_runtime.approvals import _mark_auth_expired
 from app.services.muse_direct_runtime.attachments import _save_vm_attachments
 from app.services.muse_direct_runtime.helpers import _agent_channel, _try_auto_refresh
@@ -291,10 +291,11 @@ def _sync_channel_session_followups(
     if (created or reacted) and background_run is not None:
         # The late final reply just landed: close the background run and
         # release the agent so its queue can move again.
-        background_run.status = "done"
-        background_run.finished_at = utcnow()
-        background_run.error_detail = None
-        if agent.status in ("working", "thinking", "waiting_human"):
+        owns = run_service.owns_agent(db, agent.id, background_run.id)
+        run_service.transition(
+            db, background_run, "done", expected="running",
+            actor="proactive_sync")
+        if owns and agent.status in ("working", "thinking", "waiting_human"):
             agent.status = "idle"
             agent.current_task_id = None
             agent.current_step = "回复完成"

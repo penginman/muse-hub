@@ -107,6 +107,10 @@ def _migrate_v2_columns(connection) -> None:
     _ensure_column(connection, "agents", "llm_api_key_enc", "TEXT")
     _ensure_column(connection, "agents", "custom_avatar_file_id", "VARCHAR(64)")
     _ensure_column(connection, "agents", "custom_avatar_updated_at", "DATETIME")
+    _ensure_column(
+        connection, "agents", "current_run_id",
+        "INTEGER REFERENCES agent_runs(id) ON DELETE SET NULL",
+    )
     _ensure_column(connection, "channel_members", "meta_session_id", "TEXT")
     _ensure_column(connection, "channel_members", "prompt_session_id", "TEXT")
     _ensure_column(connection, "channel_members", "prompt_context_hash", "VARCHAR(160)")
@@ -146,33 +150,38 @@ def _migrate_agent_run_columns(connection) -> None:
     )
 
 
-def _migrate_agent_runs_status_check() -> None:
-    """Rebuild legacy agent_runs when ck_agent_runs_status lacks interrupted."""
+def _rebuild_table(table: str, transform) -> bool:
+    """Rebuild one table with transformed DDL, preserving rows and indexes."""
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
         ddl = conn.execute(text(
-            "SELECT sql FROM sqlite_master WHERE type='table' AND name='agent_runs'"
-        )).scalar()
-        if not ddl or "'interrupted'" in ddl or "ck_agent_runs_status" not in ddl:
-            return
-        new_ddl = ddl.replace("'cancelled')", "'cancelled', 'interrupted')", 1)
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name=:t"
+        ), {"t": table}).scalar()
+        if not ddl:
+            return False
+        new_ddl = transform(str(ddl))
+        if new_ddl is None or new_ddl == ddl:
+            return False
+        tmp = f"{table}_v2_tmp"
         new_ddl = re.sub(
-            r'CREATE TABLE\s+"?agent_runs"?', "CREATE TABLE agent_runs_v2_tmp", new_ddl, count=1
+            rf'CREATE TABLE\s+"?{table}"?', f"CREATE TABLE {tmp}", new_ddl, count=1
         )
-        cols = [str(r[1]) for r in conn.execute(text("PRAGMA table_info(agent_runs)")).fetchall()]
+        cols = [str(r[1]) for r in conn.execute(
+            text(f"PRAGMA table_info({table})")).fetchall()]
         col_csv = ", ".join(cols)
         idx_sqls = [
             str(r[0]) for r in conn.execute(text(
                 "SELECT sql FROM sqlite_master WHERE type='index' "
-                "AND tbl_name='agent_runs' AND sql IS NOT NULL"
-            )).fetchall()
+                "AND tbl_name=:t AND sql IS NOT NULL"
+            ), {"t": table}).fetchall()
         ]
         conn.execute(text("PRAGMA foreign_keys=OFF"))
         try:
             conn.execute(text("BEGIN"))
             conn.execute(text(new_ddl))
-            conn.execute(text(f"INSERT INTO agent_runs_v2_tmp ({col_csv}) SELECT {col_csv} FROM agent_runs"))
-            conn.execute(text("DROP TABLE agent_runs"))
-            conn.execute(text("ALTER TABLE agent_runs_v2_tmp RENAME TO agent_runs"))
+            conn.execute(text(
+                f"INSERT INTO {tmp} ({col_csv}) SELECT {col_csv} FROM {table}"))
+            conn.execute(text(f"DROP TABLE {table}"))
+            conn.execute(text(f"ALTER TABLE {tmp} RENAME TO {table}"))
             for idx_sql in idx_sqls:
                 conn.execute(text(idx_sql))
             conn.execute(text("COMMIT"))
@@ -181,6 +190,57 @@ def _migrate_agent_runs_status_check() -> None:
             raise
         finally:
             conn.execute(text("PRAGMA foreign_keys=ON"))
+    return True
+
+
+def _agent_runs_ddl(ddl: str) -> str | None:
+    """Drop the all-status unique constraint; ensure interrupted is allowed.
+
+    Uniqueness now lives in a partial index over active statuses only, so a
+    terminal run remains as history and retries create a fresh run.
+    """
+    new = ddl
+    if "'interrupted'" not in new and "ck_agent_runs_status" in new:
+        new = new.replace("'cancelled')", "'cancelled', 'interrupted')", 1)
+    new = re.sub(
+        r",\s*CONSTRAINT\s+uq_agent_runs_trigger_agent\s+UNIQUE\s*\([^)]*\)",
+        "", new,
+    )
+    new = re.sub(
+        r"CONSTRAINT\s+uq_agent_runs_trigger_agent\s+UNIQUE\s*\([^)]*\)\s*,",
+        "", new,
+    )
+    return new if new != ddl else None
+
+
+def _tasks_ddl(ddl: str) -> str | None:
+    """Allow the explicit rejected task status in the legacy check."""
+    if "'rejected'" in ddl or "ck_tasks_status" not in ddl:
+        return None
+    return ddl.replace("'cancelled')", "'cancelled', 'rejected')", 1)
+
+
+def _migrate_state_machine() -> None:
+    """Rebuild legacy tables, then backfill rejected / current_run_id."""
+    _rebuild_table("agent_runs", _agent_runs_ddl)
+    _rebuild_table("tasks", _tasks_ddl)
+    with engine.begin() as connection:
+        connection.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_agent_runs_trigger_agent_active "
+            "ON agent_runs (trigger_message_id, agent_id) "
+            "WHERE status IN ('queued', 'running', 'waiting_approval')"
+        ))
+        # Legacy rejected tickets were pending + an 已打回 current_step prefix.
+        connection.execute(text(
+            "UPDATE tasks SET status='rejected' "
+            "WHERE status='pending' AND current_step LIKE '已打回%'"
+        ))
+        connection.execute(text(
+            "UPDATE agents SET current_run_id=("
+            "SELECT id FROM agent_runs WHERE agent_id=agents.id "
+            "AND status IN ('running', 'waiting_approval') "
+            "ORDER BY id DESC LIMIT 1) WHERE current_run_id IS NULL"
+        ))
 
 
 def _migrate_messages_msg_type_check() -> None:
@@ -387,4 +447,4 @@ def init_db() -> None:
         _backfill_session_bindings(connection)
         _migrate_one_supervisor_per_channel(connection)
     _migrate_messages_msg_type_check()
-    _migrate_agent_runs_status_check()
+    _migrate_state_machine()

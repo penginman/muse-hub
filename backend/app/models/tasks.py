@@ -15,7 +15,7 @@ class Task(IdMixin, CreatedAtMixin, Base):
     __tablename__ = "tasks"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('pending', 'running', 'waiting_human', 'done', 'failed', 'cancelled')",
+            "status IN ('pending', 'running', 'waiting_human', 'rejected', 'done', 'failed', 'cancelled')",
             name="ck_tasks_status",
         ),
         CheckConstraint(

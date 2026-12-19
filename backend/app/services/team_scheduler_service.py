@@ -6,13 +6,13 @@ from sqlalchemy.orm import Session
 from app.models import Channel, Task
 from app.services import channel_service, dispatch_service
 
-_ACTIVE_STATUSES = ("pending", "running", "waiting_human")
+_ACTIVE_STATUSES = ("pending", "running", "waiting_human", "rejected")
 _PRIORITY_ORDER = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
 
 
 def _status_counts(db: Session, channel_id: int) -> dict[str, int]:
     """Count every task state for the channel."""
-    counts = {key: 0 for key in ("pending", "running", "waiting_human", "done", "failed", "cancelled")}
+    counts = {key: 0 for key in ("pending", "running", "waiting_human", "rejected", "done", "failed", "cancelled")}
     rows = db.execute(
         select(Task.status, func.count(Task.id))
         .where(Task.channel_id == channel_id)

@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.run import AgentRunOut
 
-TaskStatus = Literal["pending", "running", "waiting_human", "done", "failed", "cancelled"]
+TaskStatus = Literal["pending", "running", "waiting_human", "rejected", "done", "failed", "cancelled"]
 TaskPriority = Literal["low", "normal", "high", "urgent"]
 ReviewMode = Literal["auto", "human"]
 

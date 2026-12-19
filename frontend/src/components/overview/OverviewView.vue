@@ -54,14 +54,14 @@ const kpis = computed(() => {
   return [
     { label: i18nText("tasks.0021"), value: `${d.agents_summary.online}/${d.agents_summary.total}`, sub: i18nText("tasks.0022", { 0: d.agents_summary.working }), icon: Bot },
     { label: i18nText("tasks.0023"), value: d.quota_summary.average_remaining_percent == null ? '—' : `${d.quota_summary.average_remaining_percent}%`, sub: i18nText("tasks.0024", { 0: d.quota_summary.checked_count, "1": d.quota_summary.total_topup_balance }), icon: Gauge },
-    { label: i18nText("tasks.0025"), value: d.tasks_summary.pending + d.tasks_summary.running + d.tasks_summary.waiting_human, sub: i18nText("tasks.0026", { 0: d.tasks_summary.pending, "1": d.tasks_summary.running }), icon: ListChecks },
+    { label: i18nText("tasks.0025"), value: d.tasks_summary.pending + d.tasks_summary.running + d.tasks_summary.waiting_human + (d.tasks_summary.rejected || 0), sub: i18nText("tasks.0026", { 0: d.tasks_summary.pending, "1": d.tasks_summary.running }), icon: ListChecks },
     { label: i18nText("tasks.0027"), value: d.pending_approvals_count, sub: i18nText("tasks.0028"), icon: ShieldCheck },
   ]
 })
 
 const activeTaskCount = computed(() => {
   const t = data.value?.tasks_summary
-  return t ? t.pending + t.running + t.waiting_human : 0
+  return t ? t.pending + t.running + t.waiting_human + (t.rejected || 0) : 0
 })
 
 async function load() {

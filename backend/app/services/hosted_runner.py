@@ -19,7 +19,7 @@ from app.schemas.bridge import AgentMessageIn, TaskCompleteIn
 from app.services import (
     agent_memory_service, bridge_service, channel_service, context_service,
     discussion_service, error_text, llm_connectivity_service, rules_service,
-    task_service, task_ticket_service,
+    run_service, task_service, task_ticket_service,
 )
 
 logger = logging.getLogger("muse.hosted_runner")
@@ -39,7 +39,7 @@ def _next_queued_run(db, agent_id: int) -> AgentRun | None:
         .where(
             AgentRun.agent_id == agent_id,
             AgentRun.status == "queued",
-            or_(AgentRun.task_id.is_(None), Task.status == "pending"),
+            or_(AgentRun.task_id.is_(None), Task.status.in_(("pending", "rejected"))),
         )
         .order_by(AgentRun.priority.desc(), AgentRun.id.asc())
         .limit(1)
@@ -208,7 +208,12 @@ async def _call_wb2api(agent: Agent, task: Task, context: dict) -> str:
 
 
 def _prepare_run(db, run: AgentRun, agent: Agent) -> tuple[Task, str, dict] | None:
-    """Claim a task (when present), mark the run running and snapshot context."""
+    """CAS-claim the run, claim its task (when present), snapshot context."""
+    claim = run_service.transition(
+        db, run, "running", expected="queued", actor="hosted_runner")
+    if claim is None:
+        db.rollback()
+        return None
     trigger = db.get(Message, run.trigger_message_id)
     if run.task_id is None:
         task = SimpleNamespace(
@@ -231,8 +236,6 @@ def _prepare_run(db, run: AgentRun, agent: Agent) -> tuple[Task, str, dict] | No
     if member is not None and trigger is not None:
         # Read is marked when the run starts, not after the reply lands.
         member.last_read_message_id = max(int(member.last_read_message_id or 0), trigger.id)
-    db.execute(update(AgentRun).where(AgentRun.id == run.id, AgentRun.status == "queued").values(
-        status="running", started_at=utcnow()))
     agent.status = "working"
     agent.current_task_id = task.id
     agent.current_step = "构建上下文"
@@ -307,11 +310,15 @@ async def _finish_success(db, run: AgentRun, agent: Agent, task: Task, lease_tok
     if task.id is not None:
         payload = TaskCompleteIn(lease_token=lease_token, status="done", result_summary=reply[:2000])
         completed = bridge_service.complete_task(db, task.id, agent, payload)
-    else:
+    elif run_service.owns_agent(db, agent.id, run.id):
         agent.status = "idle"
         agent.current_task_id = None
         agent.current_step = "回复完成"
         agent.progress = 100
+    # Emoji-only replies never pass post_message; close the run here so
+    # it cannot stay running forever (text replies already claimed done).
+    run_service.transition(
+        db, run, "done", expected="running", actor="hosted_runner")
     _add_step(db, run.id, "message", {"message_id": message.id})
     db.commit()
     await _broadcast_status(db, agent, task, run)
@@ -338,6 +345,9 @@ async def process_run(run_id: int, agent_id: int) -> None:
             discussion = discussion_service.build_turn_block(db, run, trigger)
             if discussion:
                 context = {**context, "discussion_turn": discussion}
+            db.expire(run, ["status"])  # 发送前复查: stopped runs never call out
+            if run.status != "running":
+                return
             release_connection(db)  # never hold a pooled connection while waiting on the LLM
             reply = await _call_wb2api(agent, task, context)
             await _finish_success(db, run, agent, task, lease_token, reply)
@@ -379,6 +389,13 @@ async def _fail_run(db, run_id: int, agent_id: int, detail: str) -> None:
     agent = db.get(Agent, agent_id)
     if run is None or agent is None:
         return
+    owns = run_service.owns_agent(db, agent.id, run.id)
+    claimed = run_service.transition(
+        db, run, "failed", expected=("queued", "running"),
+        actor="hosted_runner", error_detail=detail[:2000])
+    if claimed is None:
+        db.rollback()
+        return
     if run.task_id:
         try:
             task = task_service.get_task(db, run.task_id)
@@ -389,17 +406,10 @@ async def _fail_run(db, run_id: int, agent_id: int, detail: str) -> None:
                 )
         except Exception:
             pass
-    claimed = db.execute(
-        update(AgentRun)
-        .where(AgentRun.id == run.id, AgentRun.status.in_(("queued", "running")))
-        .values(status="failed", finished_at=utcnow(), error_detail=detail[:2000])
-    )
-    if claimed.rowcount == 0:
-        db.rollback()
-        return
-    agent.status = "idle"
-    agent.current_task_id = None
-    agent.current_step = "执行失败"
+    if owns:
+        agent.status = "idle"
+        agent.current_task_id = None
+        agent.current_step = "执行失败"
     db.commit()
     if run.task_id:
         task = db.get(Task, run.task_id)

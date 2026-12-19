@@ -16,6 +16,10 @@ def interrupt_agent(agent_id: int) -> None:
     """Interrupt an agent's in-flight _await_rich wait so new queued runs are never blocked."""
     muse_direct_client.interrupt_agent(agent_id)
 
+def interrupt_run(run_id: int) -> bool:
+    """Signal exactly one run's cancel token (per-run cancellation)."""
+    return muse_direct_client.interrupt_run(run_id)
+
 async def _drain_agent(agent_id: int, limit: int) -> int:
     """Drain queued runs for one agent sequentially while other agents run in parallel."""
     done = 0
@@ -85,6 +89,7 @@ async def muse_direct_runner_loop(interval_seconds: float = 2.0) -> None:
 
 __all__ = [
     "interrupt_agent",
+    "interrupt_run",
     "_drain_agent",
     "run_once",
     "_dispatch_agent_workers",

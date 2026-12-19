@@ -13,7 +13,7 @@ from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from app.models import Agent, AgentRun, ChannelMember, InteractionRequest, Message, Task, User
 from app.models.base import utcnow
 from app.schemas.interaction import InteractionCreate, InteractionRespond
-from app.services import channel_service, task_service
+from app.services import channel_service, run_service, task_service
 
 
 def interaction_to_dict(interaction: InteractionRequest) -> dict:
@@ -82,7 +82,7 @@ def _validate_task(db: Session, payload: InteractionCreate, agent: Agent) -> Tas
         raise ConflictError("任务不属于目标频道")
     if task.assignee_agent_id not in (None, agent.id):
         raise ForbiddenError("任务已指派给其他智能体")
-    if task.status not in ("pending", "running", "waiting_human"):
+    if task.status not in task_service.ACTIVE_TASK_STATUSES:
         raise ConflictError("任务已结束，不能发起人工介入")
     return task
 
@@ -114,19 +114,17 @@ def _pause_task(db: Session, task: Task, interaction: InteractionRequest) -> Non
     task_service.cas_task_transition(
         db,
         task.id,
-        ("pending", "running", "waiting_human"),
+        task_service.ACTIVE_TASK_STATUSES,
         "waiting_human",
         current_step=f"等待人工处理：{interaction.title}",
         lease_expires_at=None,
     )
-    db.execute(
-        update(AgentRun)
-        .where(
-            AgentRun.task_id == task.id,
-            AgentRun.agent_id == interaction.agent_id,
-            AgentRun.status.in_(("queued", "running")),
-        )
-        .values(status="waiting_approval")
+    run_service.transition_where(
+        db,
+        [AgentRun.task_id == task.id,
+         AgentRun.agent_id == interaction.agent_id,
+         AgentRun.status.in_(("queued", "running"))],
+        "waiting_approval", actor="interaction",
     )
     db.commit()
 
@@ -308,14 +306,13 @@ def _restore_run(db: Session, interaction: InteractionRequest, action: str) -> N
     if interaction.task_id is None:
         return
     target = "failed" if action == "reject" else "running"
-    db.execute(
-        update(AgentRun)
-        .where(
-            AgentRun.task_id == interaction.task_id,
-            AgentRun.agent_id == interaction.agent_id,
-            AgentRun.status == "waiting_approval",
-        )
-        .values(status=target, error_detail="approval_rejected" if target == "failed" else None)
+    run_service.transition_where(
+        db,
+        [AgentRun.task_id == interaction.task_id,
+         AgentRun.agent_id == interaction.agent_id,
+         AgentRun.status == "waiting_approval"],
+        target, actor="interaction",
+        error_detail="approval_rejected" if target == "failed" else None,
     )
 
 

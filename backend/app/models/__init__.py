@@ -14,6 +14,7 @@ from app.models.role_preset import RolePreset
 from app.models.routing import RoutingDecision
 from app.models.scheduled_job import ScheduledJob
 from app.models.settings import AppSetting
+from app.models.run_events import AgentRunEvent
 from app.models.runs import AgentRun, AgentRunStep
 from app.models.task_events import TaskEvent
 from app.models.tasks import Task
@@ -26,6 +27,7 @@ __all__ = [
     "AgentApiToken",
     "Agent",
     "AgentRun",
+    "AgentRunEvent",
     "AgentRunStep",
     "AgentSessionBinding",
     "AppSetting",

@@ -9,7 +9,7 @@ from app.core.exceptions import ForbiddenError, NotFoundError
 from app.models import Agent, Channel, ChannelMember, Message, Task
 from app.services import media_service
 
-ACTIVE_TASK_STATUSES = ("pending", "running", "waiting_human")
+ACTIVE_TASK_STATUSES = ("pending", "running", "waiting_human", "rejected")
 SECRET_RECEIPT = "secret_receipt"
 
 

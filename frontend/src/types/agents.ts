@@ -41,6 +41,7 @@ export interface AgentOut {
   handshaked_at: string | null
   custom_avatar_url?: string | null
   current_task_id: number | null
+  current_run_id?: number | null
   current_step: string | null
   progress: number
   last_heartbeat_at: string | null

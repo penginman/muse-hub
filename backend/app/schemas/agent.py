@@ -73,6 +73,7 @@ class AgentOut(BaseModel):
     approval_policy: str = "manual"
     handshaked_at: datetime | None
     current_task_id: int | None
+    current_run_id: int | None = None
     current_step: str | None
     progress: int
     last_heartbeat_at: datetime | None

@@ -57,7 +57,7 @@ watch(
 const activeChannel = computed(() => props.channels.find((c) => c.id === props.channelId) || null)
 const mediaCount = computed(() => props.messages.reduce((n, m) => n + (m.meta?.attachments?.length || 0), 0))
 const memoryCount = computed(() => (props.contextBundle?.tier1 || []).filter((i) => i.kind !== 'thread_summary').length)
-const activeTaskCount = computed(() => props.tasks.filter((t) => ['pending', 'running', 'waiting_human'].includes(t.status)).length)
+const activeTaskCount = computed(() => props.tasks.filter((t) => ['pending', 'running', 'waiting_human', 'rejected'].includes(t.status)).length)
 const channelMembers = computed(() => {
   const ids = new Set(activeChannel.value?.members.map((member) => member.agent_id) ?? [])
   return props.agents.filter((agent) => ids.has(agent.id))

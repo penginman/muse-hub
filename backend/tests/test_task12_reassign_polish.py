@@ -70,7 +70,7 @@ def test_reassign_running_task_clears_lease_and_cancels_old_run(client, admin_he
         assert new_run.status == "queued"
 
 
-def test_reassign_back_to_previously_failed_agent_reuses_run(client, admin_headers, agent_factory):
+def test_reassign_back_to_previously_failed_agent_queues_fresh_run(client, admin_headers, agent_factory):
     [agent_a, agent_b], channel = _setup(client, admin_headers, agent_factory)
     task = _create_task(client, admin_headers, channel["id"], agent_a["id"])
     with SessionLocal() as db:
@@ -84,9 +84,12 @@ def test_reassign_back_to_previously_failed_agent_reuses_run(client, admin_heade
     assert client.patch(f"/api/tasks/{task['id']}", json={"assignee_agent_id": agent_b["id"]}, headers=admin_headers).status_code == 200
     assert client.patch(f"/api/tasks/{task['id']}", json={"assignee_agent_id": agent_a["id"]}, headers=admin_headers).status_code == 200
     with SessionLocal() as db:
-        run = db.scalar(select(AgentRun).where(AgentRun.task_id == task["id"], AgentRun.agent_id == agent_a["id"]))
-        assert run.status == "queued"
-        assert run.error_detail is None and run.started_at is None and run.finished_at is None
+        runs = list(db.scalars(select(AgentRun).where(
+            AgentRun.task_id == task["id"], AgentRun.agent_id == agent_a["id"]
+        ).order_by(AgentRun.id)).all())
+        assert [run.status for run in runs] == ["failed", "queued"]
+        assert runs[0].error_detail == "boom"  # terminal history preserved
+        assert runs[1].error_detail is None and runs[1].started_at is None
 
 
 @pytest.mark.parametrize("status", ["offline", "auth_expired", "pending_handshake"])

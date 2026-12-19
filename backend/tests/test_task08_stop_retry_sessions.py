@@ -119,7 +119,7 @@ def test_stop_generating_cancels_waiting_approval_run(client, admin_headers, age
         assert db.get(Agent, agent["id"]).status == "idle"
 
 
-def test_retry_message_requeues_failed_run(client, admin_headers, agent_factory):
+def test_retry_message_queues_fresh_run_preserving_history(client, admin_headers, agent_factory):
     agent = _direct(agent_factory, f"retry-{uuid.uuid4().hex[:6]}")
     channel = _channel(client, admin_headers)
     _member(client, admin_headers, channel["id"], agent["id"])
@@ -135,9 +135,10 @@ def test_retry_message_requeues_failed_run(client, admin_headers, agent_factory)
     )
     assert response.status_code == 200, response.text
     assert _data(response)["status"] == "queued"
+    assert _data(response)["run_id"] != run_id  # fresh run, terminal one not revived
     with SessionLocal() as db:
-        restored = db.get(AgentRun, run_id)
-        assert restored.status == "queued" and restored.error_detail is None
+        old = db.get(AgentRun, run_id)
+        assert old.status == "failed" and old.error_detail == "server_restarted"
 
 
 def test_recover_orphaned_runs_marks_failed_and_idles_agents(client, admin_headers, agent_factory):

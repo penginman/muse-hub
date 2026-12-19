@@ -20,8 +20,8 @@ ignored and the message is delivered untouched.
 
 Status mapping onto Task.status:
     todo=pending, in_progress=running, in_review=waiting_human,
-    done=done, cancelled=cancelled, failed=failed, and rejected is a
-    pending task carrying a review rejection (until its run starts again).
+    rejected=rejected (explicit status since the state-machine batch),
+    done=done, cancelled=cancelled, failed=failed.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ from app.core.logging_config import audit
 from app.models import Agent, AgentRun, Channel, ChannelMember, Message, Task
 from app.models.base import utcnow
 from app.schemas.task import TaskReviewRequest
-from app.services import shared_workspace_service, supervisor_service, task_service
+from app.services import run_service, shared_workspace_service, supervisor_service, task_service
 
 logger = logging.getLogger(__name__)
 
@@ -67,18 +67,20 @@ _STATUS_ORDER = {
     "in_progress": 0, "in_review": 1, "rejected": 2, "todo": 3,
     "done": 4, "cancelled": 5, "failed": 6,
 }
-OPEN_RAW_STATUSES = ("pending", "running", "waiting_human")
+OPEN_RAW_STATUSES = ("pending", "running", "waiting_human", "rejected")
 
 
 def ticket_status(task: Task) -> str:
     """Map a Task row onto the lightweight ticket status vocabulary."""
     if task.status == "pending":
+        # Legacy rows only: rejected is an explicit status now.
         if (task.current_step or "").startswith("已打回"):
             return "rejected"
         return "todo"
     return {
         "running": "in_progress",
         "waiting_human": "in_review",
+        "rejected": "rejected",
         "done": "done",
         "cancelled": "cancelled",
         "failed": "failed",
@@ -238,11 +240,10 @@ def create_ticket(
     )
     db.add(card)
     db.flush()
-    run = AgentRun(
-        channel_id=channel.id, trigger_message_id=card.id, task_id=task.id,
-        agent_id=assignee.id, trigger_type="task", status="queued", hop_count=0,
+    run = run_service.queue_run(
+        db, channel_id=channel.id, trigger_message_id=card.id, task_id=task.id,
+        agent_id=assignee.id, trigger_type="task", hop_count=0,
     )
-    db.add(run)
     db.commit()
     audit("ticket.created", actor=created_by, channel_id=channel.id,
           ticket_id=task.id, assignee_agent_id=assignee.id)
@@ -388,16 +389,13 @@ def _cancel_duplicate_mentions(db: Session, message_id: int, agent_ids: set[int]
     """The ticket card/run already wakes the assignee; drop plain @ runs."""
     if not agent_ids:
         return
-    db.execute(
-        update(AgentRun)
-        .where(
-            AgentRun.trigger_message_id == message_id,
-            AgentRun.agent_id.in_(agent_ids),
-            AgentRun.task_id.is_(None),
-            AgentRun.status == "queued",
-        )
-        .values(status="cancelled", finished_at=utcnow(),
-                error_detail="superseded_by_ticket")
+    run_service.transition_where(
+        db,
+        [AgentRun.trigger_message_id == message_id,
+         AgentRun.agent_id.in_(agent_ids),
+         AgentRun.task_id.is_(None),
+         AgentRun.status == "queued"],
+        "cancelled", reason="superseded_by_ticket", actor="ticket",
     )
     db.commit()
 
@@ -417,7 +415,7 @@ def _complete_ticket(
             f"⚠️ 任务完成标记未生效：#{ticket_id} 的负责人不是 @{agent.handle}。",
             outcome)
         return
-    if task.status not in ("pending", "running"):
+    if task.status not in ("pending", "running", "rejected"):
         _feedback(
             db, channel.id,
             f"⚠️ 任务完成标记未生效：#{ticket_id} 当前状态 {task.status}，"
@@ -426,7 +424,7 @@ def _complete_ticket(
     cleaned = task_service.apply_result_guardrails(db, task, result or "（无结果说明）")
     claimed = db.execute(
         update(Task)
-        .where(Task.id == task.id, Task.status.in_(("pending", "running")))
+        .where(Task.id == task.id, Task.status.in_(("pending", "running", "rejected")))
         .values(
             status="waiting_human", result_summary=cleaned[:20000],
             progress=90, current_step="待主管审查",
@@ -459,12 +457,11 @@ def _wake_supervisor_for_review(
     ))
     if already is not None:
         return
-    run = AgentRun(
-        channel_id=channel.id, trigger_message_id=message.id,
-        agent_id=supervisor.id, trigger_type="mention", status="queued",
+    run = run_service.queue_run(
+        db, channel_id=channel.id, trigger_message_id=message.id,
+        agent_id=supervisor.id, trigger_type="mention",
         hop_count=(message.hop_count or 0) + 1,
     )
-    db.add(run)
     db.commit()
     db.refresh(run)
     outcome["run_ids"].append(run.id)
@@ -502,7 +499,7 @@ def _review_ticket(
         if not approved and reviewed.assignee_agent_id:
             _cancel_duplicate_mentions(db, message.id, {reviewed.assignee_agent_id})
         return
-    if approved and task.status in ("pending", "running"):
+    if approved and task.status in ("pending", "running", "rejected"):
         if not _is_ticket_supervisor(db, channel, agent):
             _feedback(
                 db, channel.id,
@@ -699,7 +696,7 @@ def cancel_ticket(
     claimed = db.execute(
         update(Task)
         .where(Task.id == task.id, Task.status.in_(
-            ("pending", "running", "waiting_human", "failed")))
+            ("pending", "running", "waiting_human", "rejected", "failed")))
         .values(status="cancelled", current_step="已取消",
                 review_note=note or task.review_note,
                 lease_token=None, lease_expires_at=None, updated_at=utcnow())
@@ -707,12 +704,11 @@ def cancel_ticket(
     if not claimed.rowcount:
         db.rollback()
         raise ConflictError("任务单状态已变化，请刷新")
-    db.execute(
-        update(AgentRun)
-        .where(AgentRun.task_id == task.id,
-               AgentRun.status.in_(("queued", "waiting_approval")))
-        .values(status="cancelled", finished_at=utcnow(),
-                error_detail="ticket_cancelled")
+    run_service.transition_where(
+        db,
+        [AgentRun.task_id == task.id,
+         AgentRun.status.in_(run_service.ACTIVE_STATUSES)],
+        "cancelled", reason="ticket_cancelled", actor=actor,
     )
     task_service.record_event(db, task.id, "ticket_cancelled", actor, {"note": note})
     db.commit()
@@ -739,7 +735,7 @@ def close_ticket(
         return reviewed
     claimed = db.execute(
         update(Task)
-        .where(Task.id == task.id, Task.status.in_(("pending", "running", "failed")))
+        .where(Task.id == task.id, Task.status.in_(("pending", "running", "rejected", "failed")))
         .values(status="done", progress=100, current_step="主管手动关单",
                 review_note=note or task.review_note,
                 lease_token=None, lease_expires_at=None, updated_at=utcnow())
@@ -747,12 +743,11 @@ def close_ticket(
     if not claimed.rowcount:
         db.rollback()
         raise ConflictError("任务单状态已变化，请刷新")
-    db.execute(
-        update(AgentRun)
-        .where(AgentRun.task_id == task.id,
-               AgentRun.status.in_(("queued", "waiting_approval")))
-        .values(status="cancelled", finished_at=utcnow(),
-                error_detail="ticket_closed")
+    run_service.transition_where(
+        db,
+        [AgentRun.task_id == task.id,
+         AgentRun.status.in_(run_service.ACTIVE_STATUSES)],
+        "cancelled", reason="ticket_closed", actor=actor,
     )
     task_service.record_event(db, task.id, "ticket_closed", actor, {"note": note})
     db.commit()

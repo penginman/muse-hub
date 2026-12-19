@@ -30,6 +30,7 @@ class TasksSummaryOut(BaseModel):
     pending: int = 0
     running: int = 0
     waiting_human: int = 0
+    rejected: int = 0
     done_today: int = 0
     failed_today: int = 0
 

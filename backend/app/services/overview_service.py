@@ -10,7 +10,7 @@ from app.models.base import utcnow
 from app.services.error_text import safe_user_error
 from app.services.live_status_service import STALLED_SECONDS
 
-ACTIVE_TASK_STATUSES = ("pending", "running", "waiting_human")
+ACTIVE_TASK_STATUSES = ("pending", "running", "waiting_human", "rejected")
 WORKING_STATUSES = ("thinking", "working", "discussing", "waiting_human")
 OFFLINE_STATUSES = ("offline", "pending_handshake", "auth_expired")
 LOW_QUOTA_LIMIT = 20.0
@@ -82,6 +82,7 @@ def get_tasks_summary(db: Session) -> dict:
         "pending": counts.get("pending", 0),
         "running": counts.get("running", 0),
         "waiting_human": counts.get("waiting_human", 0),
+        "rejected": counts.get("rejected", 0),
         "done_today": done_today,
         "failed_today": failed_today,
     }

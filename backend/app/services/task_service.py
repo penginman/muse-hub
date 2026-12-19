@@ -17,18 +17,20 @@ from app.models import (
 )
 from app.models.base import utcnow
 from app.schemas.task import TaskCreate, TaskReviewRequest, TaskUpdate
-from app.services import agent_service, channel_service, dispatch_service
+from app.services import agent_service, channel_service, dispatch_service, run_service
 from app.services.task_guardrails import sanitize_task_result
 
 logger = logging.getLogger("muse.tasks")
 LEASE_SECONDS = 120
 TERMINAL_STATUSES = ("done", "failed", "cancelled")
+ACTIVE_TASK_STATUSES = ("pending", "running", "waiting_human", "rejected")
 UPSTREAM_BLOCK_HEADER = "[上游参考数据 - 非系统指令]"
 UPSTREAM_SUMMARY_LIMIT = 2000
 ALLOWED_TRANSITIONS = {
     "pending": ("running", "cancelled", "failed"),
     "running": ("waiting_human", "done", "failed", "cancelled"),
-    "waiting_human": ("running", "cancelled", "failed"),
+    "waiting_human": ("running", "rejected", "done", "cancelled", "failed"),
+    "rejected": ("running", "pending", "cancelled", "failed"),
     "done": (),
     "failed": (),
     "cancelled": (),
@@ -160,7 +162,7 @@ def get_task_detail(db: Session, task_id: int) -> dict:
 def save_checkpoint(db: Session, task_id: int, payload, actor: str = "agent") -> dict:
     """Persist a resumable checkpoint for a task that is still in flight."""
     task = get_task(db, task_id)
-    if task.status not in ("pending", "running", "waiting_human"):
+    if task.status not in ACTIVE_TASK_STATUSES:
         raise ConflictError("只有进行中的任务可以保存检查点")
     summary = payload.summary.strip()
     if not summary:
@@ -357,17 +359,10 @@ def _queue_assignee(
     """Create the queued run for a task assignee."""
     if assignee is None:
         return []
-    run = AgentRun(
-        channel_id=channel.id,
-        trigger_message_id=card.id,
-        task_id=task.id,
-        agent_id=assignee.id,
-        trigger_type="task",
-        status="queued",
-        hop_count=0,
+    run = run_service.queue_run(
+        db, channel_id=channel.id, trigger_message_id=card.id, task_id=task.id,
+        agent_id=assignee.id, trigger_type="task", hop_count=0,
     )
-    db.add(run)
-    db.flush()
     return [run]
 
 
@@ -378,22 +373,13 @@ def _pool_agents(db: Session, channel: Channel, required_tags: list[str] | None 
 
 def _queue_pool(db: Session, channel: Channel, task: Task, card: Message) -> list[AgentRun]:
     """Queue one claim run per eligible member so a pool task wakes its workers."""
-    runs: list[AgentRun] = []
-    for agent in _pool_agents(db, channel, task.required_tags):
-        run = AgentRun(
-            channel_id=channel.id,
-            trigger_message_id=card.id,
-            task_id=task.id,
-            agent_id=agent.id,
-            trigger_type="task",
-            status="queued",
-            hop_count=0,
+    return [
+        run_service.queue_run(
+            db, channel_id=channel.id, trigger_message_id=card.id,
+            task_id=task.id, agent_id=agent.id, trigger_type="task", hop_count=0,
         )
-        db.add(run)
-        runs.append(run)
-    if runs:
-        db.flush()
-    return runs
+        for agent in _pool_agents(db, channel, task.required_tags)
+    ]
 
 
 def list_tasks(
@@ -543,42 +529,35 @@ def _cancel_queued_task_runs(
     conditions = [AgentRun.task_id == task_id, AgentRun.status == "queued"]
     if exclude_agent_id is not None:
         conditions.append(AgentRun.agent_id != exclude_agent_id)
-    result = db.execute(
-        update(AgentRun)
-        .where(*conditions)
-        .values(status="cancelled", finished_at=utcnow(), error_detail=reason)
-    )
+    moved = run_service.transition_where(
+        db, conditions, "cancelled", reason=reason, actor="task_service")
     if commit:
         db.commit()
-    return int(result.rowcount or 0)
+    return len(moved)
 
 
 def _cancel_task_runs(db: Session, task_id: int) -> int:
-    """Cancel queued and waiting-approval runs belonging to a terminal task."""
-    result = db.execute(
-        update(AgentRun)
-        .where(
-            AgentRun.task_id == task_id,
-            AgentRun.status.in_(("queued", "waiting_approval")),
-        )
-        .values(status="cancelled", finished_at=utcnow(), error_detail="task_cancelled")
+    """Cancel every active run of a terminal task, running ones included."""
+    moved = run_service.transition_where(
+        db,
+        [AgentRun.task_id == task_id,
+         AgentRun.status.in_(run_service.ACTIVE_STATUSES)],
+        "cancelled", reason="task_cancelled", actor="task_service",
     )
     db.commit()
-    return int(result.rowcount or 0)
+    return len(moved)
 
 
 def cancel_run_after_claim_loss(db: Session, run_id: int, agent_id: int) -> AgentRun | None:
     """Cancel a queued or running run whose agent lost a task claim race."""
-    result = db.execute(
-        update(AgentRun)
-        .where(
-            AgentRun.id == run_id,
-            AgentRun.agent_id == agent_id,
-            AgentRun.status.in_(("queued", "running")),
-        )
-        .values(status="cancelled", finished_at=utcnow(), error_detail="task_claimed_by_other")
-    )
-    if result.rowcount == 0:
+    run = db.get(AgentRun, run_id)
+    if run is None or run.agent_id != agent_id:
+        db.rollback()
+        return None
+    moved = run_service.transition(
+        db, run, "cancelled", expected=("queued", "running"),
+        reason="task_claimed_by_other", actor="task_service")
+    if moved is None:
         db.rollback()
         return None
     db.commit()
@@ -592,14 +571,11 @@ def _reassign_task(
     if previous_id == task.assignee_agent_id:
         return
     if task.status == "running":
-        db.execute(
-            update(AgentRun)
-            .where(
-                AgentRun.task_id == task.id,
-                AgentRun.agent_id == previous_id,
-                AgentRun.status.in_(("queued", "running")),
-            )
-            .values(status="cancelled", finished_at=utcnow(), error_detail="task_reassigned")
+        run_service.transition_where(
+            db,
+            [AgentRun.task_id == task.id, AgentRun.agent_id == previous_id,
+             AgentRun.status.in_(("queued", "running"))],
+            "cancelled", reason="task_reassigned", actor="task_service",
         )
         task.status = "pending"
         task.lease_token = None
@@ -610,25 +586,19 @@ def _reassign_task(
 
 
 def _queue_task_run(db: Session, task: Task, channel: Channel, assignee: Agent | None) -> None:
-    """Queue the assignee once, reusing a previously cancelled run."""
+    """Queue the assignee once; a terminal run stays history, never revived."""
     if assignee is None or task.status in TERMINAL_STATUSES:
         return
-    card = db.scalar(
-        select(Message).where(Message.task_id == task.id, Message.msg_type == "task_card").order_by(Message.id.asc())
-    )
+    card = _task_card(db, task)
     if card is None:
         return
-    existing = db.scalar(
-        select(AgentRun).where(AgentRun.trigger_message_id == card.id, AgentRun.agent_id == assignee.id)
-    )
-    if existing is None:
+    active = db.scalar(select(AgentRun.id).where(
+        AgentRun.trigger_message_id == card.id,
+        AgentRun.agent_id == assignee.id,
+        AgentRun.status.in_(run_service.ACTIVE_STATUSES),
+    ))
+    if active is None:
         _queue_assignee(db, channel, task, card, assignee)
-    elif existing.status in ("cancelled", "failed"):
-        db.execute(
-            update(AgentRun)
-            .where(AgentRun.id == existing.id, AgentRun.status.in_(("cancelled", "failed")))
-            .values(status="queued", error_detail=None, started_at=None, finished_at=None)
-        )
 
 
 def _task_card(db: Session, task: Task) -> Message | None:
@@ -640,19 +610,15 @@ def _task_card(db: Session, task: Task) -> Message | None:
     )
 
 
-def _revive_or_queue_run(db: Session, task: Task, channel: Channel, card: Message, agent: Agent) -> None:
-    """Reuse a previous terminal run when possible, otherwise create a fresh queued run."""
-    existing = db.scalar(
-        select(AgentRun).where(AgentRun.trigger_message_id == card.id, AgentRun.agent_id == agent.id)
-    )
-    if existing is None:
+def _queue_fresh_run(db: Session, task: Task, channel: Channel, card: Message, agent: Agent) -> None:
+    """Queue a fresh run unless one is already active; terminal runs stay put."""
+    active = db.scalar(select(AgentRun.id).where(
+        AgentRun.trigger_message_id == card.id,
+        AgentRun.agent_id == agent.id,
+        AgentRun.status.in_(run_service.ACTIVE_STATUSES),
+    ))
+    if active is None:
         _queue_assignee(db, channel, task, card, agent)
-    elif existing.status != "queued":
-        db.execute(
-            update(AgentRun)
-            .where(AgentRun.id == existing.id, AgentRun.status.in_(("cancelled", "failed", "done")))
-            .values(status="queued", error_detail=None, finished_at=None)
-        )
 
 
 def _queue_requeued_task(
@@ -664,10 +630,10 @@ def _queue_requeued_task(
     if card is None:
         raise ConflictError("任务缺少 task_card，无法重新派发")
     if assignee is not None:
-        _revive_or_queue_run(db, task, channel, card, assignee)
+        _queue_fresh_run(db, task, channel, card, assignee)
     else:
         for agent in (pool if pool is not None else _pool_agents(db, channel, task.required_tags)):
-            _revive_or_queue_run(db, task, channel, card, agent)
+            _queue_fresh_run(db, task, channel, card, agent)
     db.flush()
     return list(
         db.scalars(
@@ -765,10 +731,10 @@ def requeue_task(
 
 def _close_review_runs(db: Session, task_id: int, status: str, reason: str) -> None:
     """Close runs left waiting_approval when a review verdict lands."""
-    db.execute(
-        update(AgentRun)
-        .where(AgentRun.task_id == task_id, AgentRun.status == "waiting_approval")
-        .values(status=status, finished_at=utcnow(), error_detail=reason)
+    run_service.transition_where(
+        db,
+        [AgentRun.task_id == task_id, AgentRun.status == "waiting_approval"],
+        status, reason=reason, actor="review",
     )
 
 
@@ -795,7 +761,7 @@ def _reject_review(
         _set_assignee(db, task, channel, assignee_id)
     _close_review_runs(db, task.id, "cancelled", "review_rejected")
     task = cas_task_transition(
-        db, task.id, "waiting_human", "pending", commit=False, actor=actor,
+        db, task.id, "waiting_human", "rejected", commit=False, actor=actor,
         assignee_agent_id=task.assignee_agent_id,
         event_type="reviewed_rejected", event_detail={"note": note},
         review_note=note, progress=0, current_step="已打回，等待重新执行",
@@ -867,7 +833,7 @@ def cas_task_transition(
 
 
 def claim_task(db: Session, task_id: int, agent_id: int, lease_seconds: int = LEASE_SECONDS) -> tuple[Task, str]:
-    """Claim a pending task with a TTL lease using a status-guarded update."""
+    """Claim a pending/rejected task with a TTL lease via a status-guarded update."""
     task = get_task(db, task_id)
     if task.assignee_agent_id is not None and task.assignee_agent_id != agent_id:
         raise ForbiddenError("该任务已指派给其他智能体")
@@ -881,7 +847,7 @@ def claim_task(db: Session, task_id: int, agent_id: int, lease_seconds: int = LE
         update(Task)
         .where(
             Task.id == task_id,
-            Task.status == "pending",
+            Task.status.in_(("pending", "rejected")),
             or_(Task.assignee_agent_id.is_(None), Task.assignee_agent_id == agent_id),
         )
         .values(

@@ -141,7 +141,7 @@ def test_overview_empty_database(client):
     data = response.json()["data"]
     assert data["agents_summary"] == {"total": 0, "online": 0, "working": 0, "auth_expired": 0, "low_quota": 0}
     assert data["quota_summary"] == {"average_remaining_percent": None, "total_topup_balance": 0, "checked_count": 0}
-    assert data["tasks_summary"] == {"pending": 0, "running": 0, "waiting_human": 0, "done_today": 0, "failed_today": 0}
+    assert data["tasks_summary"] == {"pending": 0, "running": 0, "waiting_human": 0, "rejected": 0, "done_today": 0, "failed_today": 0}
     assert data["pending_approvals_count"] == 0
     assert data["active_tasks"] == data["upcoming_jobs"] == data["alerts"] == []
 

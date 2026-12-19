@@ -8,10 +8,10 @@ from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, NotFoundError
 from app.core.logging_config import audit
-from app.models import Agent, AgentRun, Channel, ChannelMember, ContextItem, Message, Task, Thread
+from app.models import Agent, AgentRun, Channel, ChannelMember, ContextItem, Message, Task, TaskEvent, Thread
 from app.models.base import utcnow
 from app.schemas.channel import ChannelCreate, ChannelUpdate
-from app.services import agent_service, supervisor_service
+from app.services import agent_service, run_service, supervisor_service
 
 
 def get_channel(db: Session, channel_id: int) -> Channel:
@@ -234,15 +234,12 @@ def cancel_queued_runs(
     if agent_id is not None:
         conditions.append(AgentRun.agent_id == agent_id)
     run_ids = list(db.scalars(select(AgentRun.id).where(*conditions)).all())
-    if run_ids:
-        db.execute(
-            update(AgentRun)
-            .where(AgentRun.id.in_(run_ids), AgentRun.status == "queued")
-            .values(status="cancelled", finished_at=utcnow(), error_detail=reason)
-        )
+    moved = run_service.transition_many(
+        db, run_ids, "cancelled", expected="queued", reason=reason,
+        actor="channel_service")
     if commit:
         db.commit()
-    return run_ids
+    return moved
 
 
 def _queued_run(db: Session, channel_id: int, run_id: int) -> AgentRun:
@@ -271,12 +268,10 @@ def queue_position(db: Session, run: AgentRun) -> int:
 def cancel_queued_run(db: Session, channel_id: int, run_id: int) -> AgentRun:
     """Cancel one queued run (agent+channel scoped); running work is untouched."""
     run = _queued_run(db, channel_id, run_id)
-    claimed = db.execute(
-        update(AgentRun)
-        .where(AgentRun.id == run.id, AgentRun.status == "queued")
-        .values(status="cancelled", finished_at=utcnow(), error_detail="queue_cancelled")
-    )
-    if claimed.rowcount == 0:
+    moved = run_service.transition(
+        db, run, "cancelled", expected="queued", reason="queue_cancelled",
+        actor="admin")
+    if moved is None:
         db.rollback()
         db.refresh(run)
         raise ConflictError(f"run 当前状态为 {run.status}，只能取消排队中的 run")
@@ -486,10 +481,46 @@ def update_thread(db: Session, channel_id: int, thread_id: int, payload) -> Thre
     return thread
 
 
+def _cancel_stopped_tasks(db: Session, run_ids: list[int]) -> None:
+    """Cancel tasks whose every active run was just stopped (stop联动 task)."""
+    if not run_ids:
+        return
+    task_ids = {
+        run.task_id for run in db.scalars(
+            select(AgentRun).where(AgentRun.id.in_(run_ids))).all()
+        if run.task_id is not None
+    }
+    for task_id in task_ids:
+        still_active = db.scalar(select(AgentRun.id).where(
+            AgentRun.task_id == task_id,
+            AgentRun.status.in_(run_service.ACTIVE_STATUSES),
+        ).limit(1))
+        if still_active is not None:
+            continue
+        result = db.execute(
+            update(Task)
+            .where(Task.id == task_id, Task.status.in_(
+                ("pending", "running", "waiting_human", "rejected")))
+            .values(status="cancelled", current_step="已手动停止",
+                    lease_token=None, lease_expires_at=None,
+                    updated_at=utcnow())
+        )
+        if result.rowcount:
+            db.add(TaskEvent(
+                task_id=task_id, event_type="ticket_cancelled", actor="admin",
+                detail_json=json.dumps({"reason": "user_stopped"}),
+            ))
+
+
 def stop_generating(
     db: Session, channel_id: int, agent_id: int | None = None
 ) -> tuple[list[int], list[dict]]:
-    """Cancel queued work and mark active runs stopped before remote cancel."""
+    """Cancel queued work and mark active runs stopped before remote cancel.
+
+    Only runs confirmed cancelled here are returned as snapshots, so the
+    caller signals exactly those runs (per-run cancellation) and never
+    a successor that started in the meantime.
+    """
     channel = get_channel(db, channel_id)
     conditions = [
         AgentRun.channel_id == channel.id,
@@ -506,21 +537,27 @@ def stop_generating(
         agent = db.get(Agent, run.agent_id)
         if agent is None:
             continue
+        owns = run_service.owns_agent(db, agent.id, run.id)
         member = db.scalar(select(ChannelMember).where(
             ChannelMember.channel_id == channel.id, ChannelMember.agent_id == agent.id
         ))
-        snapshots.append({
+        snapshot = {
             "run_id": run.id, "agent_id": agent.id, "handle": agent.handle,
             "transport": agent.transport, "has_cookie": bool(agent.muse_cookie_enc),
             "muse_cookie_enc": agent.muse_cookie_enc, "muse_proxy_url": agent.muse_proxy_url,
             "muse_session_id": (member.meta_session_id if member is not None else None) or agent.muse_session_id,
-        })
-        run.status = "cancelled"
-        run.finished_at = utcnow()
-        run.error_detail = "user_stopped"
-        agent.status = "idle"
-        agent.current_task_id = None
-        agent.current_step = "已手动停止"
-        agent.progress = 0
+        }
+        moved = run_service.transition(
+            db, run, "cancelled", expected=("running", "waiting_approval"),
+            reason="user_stopped", actor="admin")
+        if moved is None:
+            continue
+        snapshots.append(snapshot)
+        if owns:
+            agent.status = "idle"
+            agent.current_task_id = None
+            agent.current_step = "已手动停止"
+            agent.progress = 0
+    _cancel_stopped_tasks(db, queued + [item["run_id"] for item in snapshots])
     db.commit()
     return queued, snapshots

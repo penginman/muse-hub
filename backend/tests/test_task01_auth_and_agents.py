@@ -257,6 +257,7 @@ def test_all_core_tables_are_registered():
         "tasks",
         "agent_runs",
         "agent_run_steps",
+        "agent_run_events",
         "context_items",
         "routing_decisions",
         "interaction_requests",

@@ -9,7 +9,7 @@ from app.core.exceptions import ConflictError, NotFoundError
 from app.models import Agent, AgentRun, ChannelMember, Message, Task
 from app.models.base import utcnow
 from app.schemas.message import MessageChooseRequest, MessageRetryRequest
-from app.services import channel_service, router_service
+from app.services import channel_service, router_service, run_service
 
 
 def list_messages(db: Session, channel_id: int, page: int = 1, page_size: int = 50,
@@ -103,27 +103,20 @@ def _retry_target(db: Session, message: Message, payload: MessageRetryRequest) -
     return agent.id
 
 
-def _reset_run(db: Session, run: AgentRun) -> AgentRun:
-    """Requeue one failed or cancelled run for another attempt."""
-    if run.status not in ("failed", "cancelled"):
-        raise ConflictError("该消息当前无需重试")
+def _retry_task_reset(db: Session, run: AgentRun) -> None:
+    """Return a failed task to pending for its fresh retry run."""
     if run.task_id:
         task = db.get(Task, run.task_id)
         if task is not None and task.status == "failed":
             task.status = "pending"
             task.current_step = "等待重试"
             task.error_detail = None
-    run.status = "queued"
-    run.error_detail = None
-    run.started_at = None
-    run.finished_at = None
-    return run
 
 
 def retry_message(
     db: Session, channel_id: int, message_id: int, payload: MessageRetryRequest
 ) -> AgentRun:
-    """Create or requeue the failed run behind a trigger message."""
+    """Queue a fresh run behind a failed trigger; the old run stays history."""
     message = db.get(Message, message_id)
     if message is None or message.channel_id != channel_id:
         raise NotFoundError("消息不存在")
@@ -131,19 +124,23 @@ def retry_message(
     target_id = _retry_target(db, message, payload)
     meta = message.meta or {}
     trigger_id = int(meta.get("retry_message_id") or message.id)
-    run = db.scalar(
+    previous = db.scalar(
         select(AgentRun).where(
             AgentRun.trigger_message_id == trigger_id, AgentRun.agent_id == target_id
-        )
+        ).order_by(AgentRun.id.desc())
     )
-    if run is None:
-        run = AgentRun(
-            channel_id=channel_id, trigger_message_id=trigger_id, agent_id=target_id,
-            trigger_type="mention", status="queued", hop_count=0,
-        )
-        db.add(run)
-    else:
-        _reset_run(db, run)
+    if previous is not None:
+        if previous.status not in ("failed", "cancelled"):
+            raise ConflictError("该消息当前无需重试")
+        _retry_task_reset(db, previous)
+    run = run_service.queue_run(
+        db, channel_id=channel_id, trigger_message_id=trigger_id,
+        agent_id=target_id,
+        task_id=previous.task_id if previous is not None else None,
+        trigger_type=previous.trigger_type if previous is not None else "mention",
+        hop_count=previous.hop_count if previous is not None else 0,
+        actor="retry",
+    )
     db.commit()
     db.refresh(run)
     return run

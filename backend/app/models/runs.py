@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, CreatedAtMixin, IdMixin
@@ -13,7 +13,15 @@ class AgentRun(IdMixin, CreatedAtMixin, Base):
 
     __tablename__ = "agent_runs"
     __table_args__ = (
-        UniqueConstraint("trigger_message_id", "agent_id", name="uq_agent_runs_trigger_agent"),
+        # One live run per (trigger, agent); terminal runs stay as history
+        # and a retry/requeue creates a fresh run instead of reviving one.
+        Index(
+            "ux_agent_runs_trigger_agent_active",
+            "trigger_message_id", "agent_id", unique=True,
+            sqlite_where=text(
+                "status IN ('queued', 'running', 'waiting_approval')"
+            ),
+        ),
         CheckConstraint(
             "trigger_type IN ('mention', 'router', 'discuss', 'task')",
             name="ck_agent_runs_trigger_type",

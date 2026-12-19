@@ -3,7 +3,7 @@
 import json
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, Float, Integer, String, Text
+from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, CreatedAtMixin, IdMixin
@@ -47,6 +47,11 @@ class Agent(IdMixin, CreatedAtMixin, Base):
     handshaked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     client_meta_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
     current_task_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The run this agent is executing right now (running/waiting_approval);
+    # maintained only by run_service.transition, cleared only by its owner.
+    current_run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="SET NULL"), nullable=True
+    )
     current_step: Mapped[str | None] = mapped_column(String(255), nullable=True)
     progress: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     last_heartbeat_at: Mapped[datetime | None] = mapped_column(

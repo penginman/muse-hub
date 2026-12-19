@@ -12,7 +12,7 @@ from app.models.base import utcnow
 from app.schemas.context import ContextPinCreate
 from app.services import channel_service
 
-ACTIVE_TASK_STATUSES = ("pending", "running", "waiting_human")
+ACTIVE_TASK_STATUSES = ("pending", "running", "waiting_human", "rejected")
 
 HATCH_MARKER_RE = re.compile(r"\[\[hatch_[^\]]+\]\]")
 _SLASH_CMD_RE = re.compile(r"^\s*/(?:discuss|ask|task|clear|mute)\b\s*", re.IGNORECASE)

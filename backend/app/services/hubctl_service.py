@@ -17,7 +17,7 @@ from app.services import muse_direct_client
 
 logger = logging.getLogger(__name__)
 
-ACTIVE_TASK_STATUSES = ("pending", "running", "waiting_human")
+ACTIVE_TASK_STATUSES = ("pending", "running", "waiting_human", "rejected")
 CACHE_LIMIT_BYTES = 64 * 1024
 _HUB_DIR = "your_files/.hub"
 _CACHE_DIR = "your_files/.hub/cache"
@@ -480,7 +480,7 @@ def cmd_brief(args):
         tasks = cmd_tasks(args)
     except Exception:
         tasks = []
-    active = [t for t in (tasks if isinstance(tasks, list) else []) if t.get("status") in ("pending", "running", "waiting_human")]
+    active = [t for t in (tasks if isinstance(tasks, list) else []) if t.get("status") in ("pending", "running", "waiting_human", "rejected")]
     summary = (mem.get("summary") or {}).get("content", "") if isinstance(mem, dict) else ""
     items = mem.get("items", []) if isinstance(mem, dict) else []
     return {

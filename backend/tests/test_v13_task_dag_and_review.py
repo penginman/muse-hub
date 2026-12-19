@@ -168,7 +168,7 @@ def test_review_reject_requeues_with_note(client, admin_headers, agent_factory):
         json={"action": "reject", "note": "补充压测证据", "assignee_agent_id": agent["id"]},
         headers=admin_headers,
     ))
-    assert rejected["status"] == "pending"
+    assert rejected["status"] == "rejected"
     assert rejected["review_note"] == "补充压测证据"
     assert "[验收打回意见]" in rejected["instruction"]
     assert "reviewed_rejected" in [event["event_type"] for event in rejected["events"]]

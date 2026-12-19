@@ -98,7 +98,7 @@ def test_review_reject_releases_assignee_and_requeues(client, admin_headers, age
         json={"action": "reject", "note": "补充压测证据"},
         headers=admin_headers,
     ))
-    assert rejected["status"] == "pending"
+    assert rejected["status"] == "rejected"
     with SessionLocal() as db:
         released = _agent(db, agent["id"])
         assert released.status == "idle"

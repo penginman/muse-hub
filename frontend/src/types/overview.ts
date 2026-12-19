@@ -14,6 +14,7 @@ export interface OverviewTasksSummaryOut {
   pending: number
   running: number
   waiting_human: number
+  rejected?: number
   done_today: number
   failed_today: number
 }
@@ -22,7 +23,7 @@ export interface OverviewTaskOut {
   channel_id: number
   channel_name: string
   title: string
-  status: 'pending' | 'running' | 'waiting_human' | 'done' | 'failed' | 'cancelled'
+  status: 'pending' | 'running' | 'waiting_human' | 'rejected' | 'done' | 'failed' | 'cancelled'
   priority: 'low' | 'normal' | 'high' | 'urgent'
   progress: number
   assignee_agent_id: number | null

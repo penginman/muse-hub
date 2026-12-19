@@ -12,7 +12,7 @@ from app.models import Agent, AgentRun, Channel, ChannelMember, Message
 from app.services import context_service, rules_service, shared_workspace_service
 from app.services.muse_direct_runtime.helpers import _agent_channel
 
-ACTIVE_TASK_STATUSES = ("pending", "running", "waiting_human")
+ACTIVE_TASK_STATUSES = ("pending", "running", "waiting_human", "rejected")
 
 
 def preview_prompt(db, agent_id: int, channel_id: int | None = None) -> dict | None:
