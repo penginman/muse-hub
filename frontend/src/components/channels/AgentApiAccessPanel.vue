@@ -5,7 +5,7 @@ import { agentApiAccessApi, type AgentApiAccess, type AgentApiPermission } from 
 import { formatChatTime } from '@/utils/chatTime'
 import { t as i18nText } from '@/i18n'
 
-const props = defineProps<{ agentId: number; agentName?: string; agentHandle?: string }>()
+const props = defineProps<{ agentId: number; agentName?: string; agentHandle?: string; embedded?: boolean }>()
 const emit = defineEmits<{
   (e: 'toast', payload: { text: string; tone: 'info' | 'success' | 'error' }): void
 }>()
@@ -70,7 +70,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="rounded-xl border border-[#E8E8EC] bg-white p-3" data-testid="agent-api-access-panel">
+  <div :class="embedded ? 'bg-white p-4' : 'rounded-xl border border-[#E8E8EC] bg-white p-3'" data-testid="agent-api-access-panel">
     <div class="flex items-center gap-1.5">
       <KeyRound class="h-3.5 w-3.5 shrink-0 text-[#8A8A93]" />
       <span class="min-w-0 flex-1 truncate text-[12px] font-semibold text-[#111113]">

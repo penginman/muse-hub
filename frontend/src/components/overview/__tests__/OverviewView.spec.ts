@@ -1,0 +1,44 @@
+import { flushPromises, shallowMount } from '@vue/test-utils'
+import { describe, expect, it, vi } from 'vitest'
+import OverviewView from '@/components/overview/OverviewView.vue'
+import type { AgentOut } from '@/types/muse'
+
+const { getOverview } = vi.hoisted(() => ({ getOverview: vi.fn() }))
+vi.mock('@/api/overview', () => ({ overviewApi: { get: getOverview } }))
+
+const agent = {
+  id: 3, handle: 'muse-2vmj', display_name: '星火', status: 'idle',
+  current_step: null, quota_percent_used: 20, transport: 'muse_direct',
+} as unknown as AgentOut
+
+describe('OverviewView 接口权限样式组', () => {
+  it('接口权限与活跃任务等同为卡片组，手机端经导航切换显隐', async () => {
+    getOverview.mockResolvedValue({
+      agents_summary: { online: 1, total: 1, working: 0, low_quota: 0 },
+      quota_summary: { average_remaining_percent: 80, checked_count: 1, total_topup_balance: 0 },
+      tasks_summary: { pending: 0, running: 0, waiting_human: 0 },
+      pending_approvals_count: 0,
+      active_tasks: [], upcoming_jobs: [], alerts: [],
+    })
+    const wrapper = shallowMount(OverviewView, { props: { agents: [agent], channels: [] } })
+    await flushPromises()
+
+    const section = wrapper.find('[data-testid="overview-api-access"]')
+    expect(section.exists()).toBe(true)
+    // Same card-group shell as fleet / active tasks / upcoming jobs.
+    for (const cls of ['rounded-2xl', 'bg-white', 'border', 'border-[#EAEAEF]', 'overflow-hidden']) {
+      expect(section.classes()).toContain(cls)
+    }
+    expect(section.text()).toContain('接口权限')
+    // Hidden on mobile until its nav tab is chosen; always shown on lg.
+    expect(section.classes()).toContain('hidden')
+    expect(section.classes()).toContain('lg:block')
+
+    const tab = wrapper.find('[data-testid="overview-mobile-tab-api"]')
+    expect(tab.exists()).toBe(true)
+    expect(tab.text()).toContain('接口权限')
+    await tab.trigger('click')
+    expect(wrapper.find('[data-testid="overview-api-access"]').classes()).not.toContain('hidden')
+    wrapper.unmount()
+  })
+})
