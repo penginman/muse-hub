@@ -142,5 +142,7 @@ export default {
   "layout.0141": "Clear search",
   "layout.0142": "No unread conversations",
   "layout.0143": "No matching groups or agents",
-  "layout.0144": "Show all"
+  "layout.0144": "Show all",
+  "layout.0145": "No token yet",
+  "layout.0146": "Generate token"
 } as const

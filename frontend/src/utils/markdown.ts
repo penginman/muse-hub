@@ -13,7 +13,7 @@ function escapeHtml(raw: string): string {
     .replace(/"/g, '&quot;')
 }
 
-function renderInline(line: string): string {
+function renderInline(line: string, mentionNames?: Record<string, string>): string {
   let out = escapeHtml(line)
   // Inline code first so mentions/stars inside code are untouched
   const codeSlots: string[] = []
@@ -46,23 +46,30 @@ function renderInline(line: string): string {
   )
   out = out.replace(
     /(^|[\s，。、：（(])(@[a-zA-Z0-9][a-zA-Z0-9_-]*)/g,
-    '$1<span class="inline-block px-1.5 py-0 rounded bg-[#E1EAFF] text-[#245BDB] font-medium text-[13px]">$2</span>',
+    (_m, prefix: string, mention: string) => {
+      // Show the remark/display name (@星火) instead of the raw unique handle
+      // (@muse-2vmj); the handle stays in the title for disambiguation.
+      const displayName = mentionNames?.[mention.slice(1)]
+      const label = displayName ? `@${escapeHtml(displayName)}` : mention
+      const title = displayName ? ` title="${mention}"` : ''
+      return `${prefix}<span class="inline-block px-1.5 py-0 rounded bg-[#E1EAFF] text-[#245BDB] font-medium text-[13px]"${title}>${label}</span>`
+    },
   )
   out = out.replace(/\u0000ESC(\d+)\u0000/g, (_m, i: string) => escapedSlots[Number(i)] || '')
   out = out.replace(/\u0000CODE(\d+)\u0000/g, (_m, i: string) => codeSlots[Number(i)] || '')
   return out
 }
 
-function renderTextSegment(segment: string): string {
+function renderTextSegment(segment: string, mentionNames?: Record<string, string>): string {
   const lines = segment.split('\n')
   return lines
     .map((line) => {
-      if (/^###\s+/.test(line)) return `<div class="font-semibold text-[14px] text-[#18181B] mt-1.5">${renderInline(line.slice(4))}</div>`
-      if (/^##\s+/.test(line)) return `<div class="font-semibold text-[15px] text-[#18181B] mt-1.5">${renderInline(line.slice(3))}</div>`
-      if (/^[-*]\s+/.test(line)) return `<div class="pl-3 relative before:content-['•'] before:absolute before:left-0 before:text-[#18181B]">${renderInline(line.slice(2))}</div>`
-      if (/^\d+\.\s+/.test(line)) return `<div class="pl-1">${renderInline(line)}</div>`
+      if (/^###\s+/.test(line)) return `<div class="font-semibold text-[14px] text-[#18181B] mt-1.5">${renderInline(line.slice(4), mentionNames)}</div>`
+      if (/^##\s+/.test(line)) return `<div class="font-semibold text-[15px] text-[#18181B] mt-1.5">${renderInline(line.slice(3), mentionNames)}</div>`
+      if (/^[-*]\s+/.test(line)) return `<div class="pl-3 relative before:content-['•'] before:absolute before:left-0 before:text-[#18181B]">${renderInline(line.slice(2), mentionNames)}</div>`
+      if (/^\d+\.\s+/.test(line)) return `<div class="pl-1">${renderInline(line, mentionNames)}</div>`
       if (!line.trim()) return '<div class="h-1.5"></div>'
-      return `<div>${renderInline(line)}</div>`
+      return `<div>${renderInline(line, mentionNames)}</div>`
     })
     .join('')
 }
@@ -72,20 +79,26 @@ const PARSE_CACHE_LIMIT = 300
 
 export function parseMarkdownBlocks(
   raw: string,
-  options: { cache?: boolean } = {},
+  options: { cache?: boolean; mentionNames?: Record<string, string> } = {},
 ): MarkdownBlock[] {
   // Typing-effect intermediate slices pass cache:false so partial strings
   // never occupy (or flush) the cache meant for complete messages.
-  if (options.cache === false) return parseMarkdownBlocksUncached(raw)
-  const cached = parseCache.get(raw)
+  if (options.cache === false) return parseMarkdownBlocksUncached(raw, options.mentionNames)
+  // Mention labels depend on the handle->display-name map, so it is part of
+  // the cache key; a renamed agent must not keep rendering the old label.
+  const namesKey = options.mentionNames
+    ? Object.entries(options.mentionNames).sort().map(([h, n]) => `${h}=${n}`).join(',')
+    : ''
+  const cacheKey = namesKey ? `${namesKey}\u0000${raw}` : raw
+  const cached = parseCache.get(cacheKey)
   if (cached) return cached
-  const blocks = parseMarkdownBlocksUncached(raw)
+  const blocks = parseMarkdownBlocksUncached(raw, options.mentionNames)
   if (parseCache.size >= PARSE_CACHE_LIMIT) parseCache.clear()
-  parseCache.set(raw, blocks)
+  parseCache.set(cacheKey, blocks)
   return blocks
 }
 
-function parseMarkdownBlocksUncached(raw: string): MarkdownBlock[] {
+function parseMarkdownBlocksUncached(raw: string, mentionNames?: Record<string, string>): MarkdownBlock[] {
   const text = (raw || '').replace(/\r\n/g, '\n').replace(/\[\[hatch_[a-zA-Z0-9_.:-]+\]\]/g, '').trim()
   const blocks: MarkdownBlock[] = []
   const fenceRe = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g
@@ -94,14 +107,14 @@ function parseMarkdownBlocksUncached(raw: string): MarkdownBlock[] {
   while ((match = fenceRe.exec(text)) !== null) {
     if (match.index > last) {
       const pre = text.slice(last, match.index).trim()
-      if (pre) blocks.push({ kind: 'text', content: pre, html: renderTextSegment(pre) })
+      if (pre) blocks.push({ kind: 'text', content: pre, html: renderTextSegment(pre, mentionNames) })
     }
     blocks.push({ kind: 'code', lang: match[1] || 'text', content: match[2].replace(/\n$/, '') })
     last = fenceRe.lastIndex
   }
   const tail = text.slice(last).trim()
   if (tail || blocks.length === 0) {
-    blocks.push({ kind: 'text', content: tail, html: renderTextSegment(tail) })
+    blocks.push({ kind: 'text', content: tail, html: renderTextSegment(tail, mentionNames) })
   }
   return blocks
 }

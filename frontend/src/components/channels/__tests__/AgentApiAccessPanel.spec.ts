@@ -12,6 +12,7 @@ vi.mock('@/api/agentApiAccess', async (importOriginal) => {
 })
 
 const access = {
+  exists: true,
   tokenHashMasked: 'sha256:ab12…9f3c',
   permissions: [
     { key: 'tickets.create', label: '创建任务单', enabled: true },
@@ -39,6 +40,8 @@ describe('AgentApiAccessPanel 接口权限面板', () => {
     const fromMap = normalizeAgentApiAccess({ permissions: { 'avatar.upload': false } })
     expect(fromMap.permissions[0].enabled).toBe(false)
     expect(fromMap.tokenHashMasked).toBeNull()
+    expect(fromArray.exists).toBe(true)
+    expect(normalizeAgentApiAccess({ exists: false, permissions: {} }).exists).toBe(false)
   })
 
   it('显示哈希掩码、最近使用与权限开关，切换调用接口', async () => {
@@ -88,6 +91,26 @@ describe('AgentApiAccessPanel 接口权限面板', () => {
     await flushPromises()
     expect(revoke).toHaveBeenCalledWith(3)
     expect(wrapper.text()).toContain('已吊销')
+    wrapper.unmount()
+  })
+
+  it('未创建令牌时显示未创建态，开关与吊销禁用，按钮为生成令牌', async () => {
+    get.mockResolvedValue({
+      ...structuredClone(access), exists: false, tokenHashMasked: null, lastUsedAt: null,
+    })
+    rotate.mockResolvedValue(structuredClone(access))
+    const wrapper = mount(AgentApiAccessPanel, { props: { agentId: 3 } })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="api-access-not-created"]').text()).toContain('未创建令牌')
+    expect(wrapper.find('[data-testid="permission-tickets.create"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="api-access-revoke"]').attributes('disabled')).toBeDefined()
+    const rotateButton = wrapper.find('[data-testid="api-access-rotate"]')
+    expect(rotateButton.text()).toContain('生成令牌')
+    await rotateButton.trigger('click')
+    await rotateButton.trigger('click')
+    await flushPromises()
+    expect(rotate).toHaveBeenCalledWith(3)
+    expect(wrapper.find('[data-testid="api-access-not-created"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

@@ -35,10 +35,13 @@ export function useWorkspaceActions() {
   }
 
   async function onClearChannel() {
-    if (!store.activeChannel || !await confirmDialog(i18nText("common.0043", { "0": store.activeChannel.name }))) return
+    // Capture the target before the confirm dialog: switching channels while
+    // it is open must not clear the newly active channel instead.
+    const channel = store.activeChannel
+    if (!channel || !await confirmDialog(i18nText("common.0043", { "0": channel.name }))) return
     try {
-      await channelApi.clearMessages(store.activeChannel.id, true)
-      store.clearChannelMessages(store.activeChannel.id)
+      await channelApi.clearMessages(channel.id, true)
+      store.clearChannelMessages(channel.id)
       store.pushToast(i18nText("common.0044"), 'success')
     } catch (err) {
       store.pushToast(err instanceof ApiError ? err.message : i18nText("common.0045"), 'error')
@@ -46,12 +49,13 @@ export function useWorkspaceActions() {
   }
 
   async function onDeleteChannel() {
-    if (!store.activeChannel || !await confirmDialog(i18nText("common.0046", { "0": store.activeChannel.name }))) return
-    const channelId = store.activeChannel.id
+    const channel = store.activeChannel
+    if (!channel || !await confirmDialog(i18nText("common.0046", { "0": channel.name }))) return
+    const channelId = channel.id
     try {
       await channelApi.remove(channelId)
       store.dropChannelCache(channelId)
-      store.activeChannelId = null
+      if (store.activeChannelId === channelId) store.activeChannelId = null
       await store.refreshAll()
       store.pushToast(i18nText("common.0047"), 'success')
     } catch (err) {

@@ -103,14 +103,24 @@ export const useWsStore = defineStore('ws', () => {
     if (!token) return
     bindNetworkListeners()
     disconnect(false)
-    let authParam = `token=${encodeURIComponent(token)}`
+    let ticket = ''
     try {
       const res = await authApi.createTicket('ws')
-      if (res?.ticket) authParam = `ticket=${encodeURIComponent(res.ticket)}`
+      ticket = res?.ticket ?? ''
     } catch {
-      // fallback to legacy token if ticket endpoint unavailable
+      ticket = ''
     }
     if (activeToken !== token) return
+    if (!ticket) {
+      // Never put the long-lived token in the WS URL: retry with backoff
+      // until the ticket endpoint answers.
+      const delay = backoffMs
+      backoffMs = Math.min(backoffMs * 2, 30000)
+      reconnectTimer = window.setTimeout(() => connect(activeToken), delay)
+      scheduleReconnectNotice()
+      return
+    }
+    const authParam = `ticket=${encodeURIComponent(ticket)}`
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
     const url = `${proto}//${window.location.host}/api/ws?${authParam}`
     const ws = new WebSocket(url)

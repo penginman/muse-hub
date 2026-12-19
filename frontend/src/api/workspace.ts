@@ -1,4 +1,5 @@
-import { apiRequest, getStoredToken } from './client'
+import { apiRequest } from './client'
+import { withDownloadTicket } from './downloadTicket'
 import type {
   VmFileEntry,
 } from '@/types/muse'
@@ -28,18 +29,10 @@ export const workspaceApi = {
     apiRequest<{ agent_id: number; subdir: string; files: VmFileEntry[] }>(
       `/api/agents/${agentId}/vm-files?subdir=${encodeURIComponent(subdir)}`,
     ),
-  downloadVmFileUrl: (agentId: number, path: string) => {
-    const token = getStoredToken()
-    const q = new URLSearchParams({ path })
-    if (token) q.set('token', token)
-    return `/api/agents/${agentId}/vm-files/download?${q.toString()}`
-  },
-  exportVmPathUrl: (agentId: number, path: string) => {
-    const token = getStoredToken()
-    const q = new URLSearchParams({ path })
-    if (token) q.set('token', token)
-    return `/api/agents/${agentId}/vm-files/export?${q.toString()}`
-  },
+  downloadVmFileUrl: (agentId: number, path: string) =>
+    withDownloadTicket(`/api/agents/${agentId}/vm-files/download?${new URLSearchParams({ path }).toString()}`),
+  exportVmPathUrl: (agentId: number, path: string) =>
+    withDownloadTicket(`/api/agents/${agentId}/vm-files/export?${new URLSearchParams({ path }).toString()}`),
   uploadVmFile: (agentId: number, file: File, subdir = 'your_files') => {
     const form = new FormData()
     form.append('file', file)

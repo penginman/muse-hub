@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Archive, ChevronDown, ChevronRight, Plus, RefreshCw } from 'lucide-vue-next'
 import { taskTicketApi } from '@/api/taskTickets'
 import { t as i18nText } from '@/i18n'
@@ -19,6 +19,7 @@ const props = defineProps<{
   channelId?: number | null
   agents: AgentOut[]
   legacyTasks?: TaskOut[]
+  refreshKey?: number
 }>()
 const emit = defineEmits<{
   (e: 'toast', payload: { text: string; tone: 'info' | 'success' | 'error' }): void
@@ -93,6 +94,21 @@ async function load(): Promise<void> {
 }
 
 watch(() => props.channelId, () => { expandedId.value = null; void load() }, { immediate: true })
+
+// ticket.updated broadcasts bump refreshKey (via the workspace store);
+// coalesce bursts so a batch of updates triggers one reload, not many.
+let refreshTimer: number | null = null
+watch(() => props.refreshKey, (value, previous) => {
+  if (value === undefined || value === previous) return
+  if (refreshTimer !== null) window.clearTimeout(refreshTimer)
+  refreshTimer = window.setTimeout(() => {
+    refreshTimer = null
+    void load()
+  }, 300)
+})
+onBeforeUnmount(() => {
+  if (refreshTimer !== null) window.clearTimeout(refreshTimer)
+})
 
 async function toggle(ticket: TaskTicket): Promise<void> {
   if (expandedId.value === ticket.id) {

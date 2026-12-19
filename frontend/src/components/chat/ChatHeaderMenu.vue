@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted } from 'vue'
 import { Download, Eraser, Search, Trash2, UserPlus, Volume2, VolumeX } from 'lucide-vue-next'
 import { channelApi } from '@/api/channels'
+import { ensureDownloadTicket } from '@/api/downloadTicket'
 import type { ChannelOut } from '@/types/muse'
 
 const props = defineProps<{ open: boolean; channel: ChannelOut | null }>()
@@ -32,7 +33,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
       <Volume2 v-else class="w-4 h-4 text-[#52525B]" />
       {{ channel.is_muted ? $t('chat.0138') : $t('chat.0139') }}
     </button>
-    <a :href="channelApi.exportUrl(channel.id)" download class="w-full min-h-[40px] px-3 flex items-center gap-2.5 text-[#111113] hover:bg-[#F4F4F5]" @click="emit('close')">
+    <a :href="channelApi.exportUrl(channel.id)" download @mouseenter="ensureDownloadTicket" @focus="ensureDownloadTicket" @pointerdown="ensureDownloadTicket" class="w-full min-h-[40px] px-3 flex items-center gap-2.5 text-[#111113] hover:bg-[#F4F4F5]" @click="emit('close')">
       <Download class="w-4 h-4 text-[#52525B]" />{{ $t('chat.0140') }}</a>
     <div class="my-1 border-t border-[#EAEAEF]" />
     <button class="w-full min-h-[40px] px-3 flex items-center gap-2.5 text-left text-[#111113] hover:bg-[#F4F4F5]" @click="emit('close'); emit('clearChannel')">

@@ -43,6 +43,7 @@ const canSend = computed(() => !!props.channel && !uploading.value && !sending.v
 const attachmentsByChannel = ref<Record<number, MessageAttachment[]>>({})
 const pendingAttachments = computed<MessageAttachment[]>({ get: () => (props.channel ? attachmentsByChannel.value[props.channel.id] ?? [] : []), set: (value) => { if (props.channel) attachmentsByChannel.value[props.channel.id] = value } })
 const inputRef = ref<HTMLTextAreaElement | null>(null)
+const rootRef = ref<HTMLElement | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const toolbarRef = ref<InstanceType<typeof ComposerToolbar> | null>(null)
 const dictation = ref<{ state: 'idle' | 'requesting' | 'recording' | 'uploading'; seconds: number }>({ state: 'idle', seconds: 0 })
@@ -93,10 +94,20 @@ function flushDrafts() {
   draftSaveTimer = null
   saveComposerDrafts(draftsByChannel.value)
 }
+function onDocPointerDown(event: PointerEvent) {
+  if (!mentionOpen.value && !slashOpen.value) return
+  const target = event.target as Node | null
+  if (target && rootRef.value?.contains(target)) return
+  // Clicking anywhere outside the composer dismisses the @ / slash dropdowns;
+  // the draft is untouched, and typing again reopens them via watch(draft).
+  mentionOpen.value = false
+  slashOpen.value = false
+}
 onMounted(() => {
   resizeInput()
   // A refresh inside the 300ms debounce window must not lose the last input.
   window.addEventListener('beforeunload', flushDrafts)
+  document.addEventListener('pointerdown', onDocPointerDown)
 })
 function insertText(text: string) {
   draft.value += text
@@ -262,16 +273,17 @@ function submitMessage() {
 onBeforeUnmount(() => {
   expiryTimers.forEach((t) => window.clearTimeout(t)); expiryTimers.clear()
   window.removeEventListener('beforeunload', flushDrafts)
+  document.removeEventListener('pointerdown', onDocPointerDown)
   flushDrafts()
 })
 defineExpose({ insertText, setQuote, uploadFiles })
 </script>
 
 <template>
-  <div class="px-3 sm:px-6 pt-1 pb-[max(12px,env(safe-area-inset-bottom))] sm:pb-5 bg-white shrink-0 relative" @dragenter="onDragEnter" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
+  <div ref="rootRef" class="px-3 sm:px-6 pt-1 pb-[max(12px,env(safe-area-inset-bottom))] sm:pb-5 bg-white shrink-0 relative" @dragenter="onDragEnter" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
     <div v-if="isDragOver" class="pointer-events-none absolute inset-1 z-20 rounded-[22px] border-2 border-dashed border-[#3370FF]/50 bg-[#EFF4FF]/90 flex items-center justify-center text-sm font-medium text-[#3370FF]">{{ $t('chat.0122') }}</div>
     <div class="w-full max-w-[780px] mx-auto relative">
-      <div v-if="mentionOpen" class="absolute bottom-full mb-2 left-0 right-0 sm:right-auto sm:w-72 rounded-2xl bg-white/95 backdrop-blur border border-[#E4E4E8] shadow-[0_10px_30px_rgba(0,0,0,0.08)] p-1 z-30 text-xs animate-popover">
+      <div v-if="mentionOpen" data-testid="mention-dropdown" class="absolute bottom-full mb-2 left-0 right-0 sm:right-auto sm:w-72 rounded-2xl bg-white/95 backdrop-blur border border-[#E4E4E8] shadow-[0_10px_30px_rgba(0,0,0,0.08)] p-1 z-30 text-xs animate-popover">
         <div class="px-2.5 py-1.5 text-[11px] font-medium text-[#8A8A93]">{{ $t('chat.0123') }}</div>
         <button v-for="(member, idx) in mentionCandidates" :key="member.handle" type="button" class="w-full px-2.5 py-2 rounded-xl pressable flex items-center gap-2 text-left" :class="[idx === mentionIndex ? 'bg-[#F1F1F3]' : 'hover:bg-[#F7F7F8]', member.unavailable ? 'opacity-60' : '']" @mouseenter="mentionIndex = idx" @click="chooseMention(member)">
           <span class="relative w-5 h-5 rounded-full bg-[#18181B] text-white text-[10px] flex items-center justify-center shrink-0">
@@ -287,7 +299,7 @@ defineExpose({ insertText, setQuote, uploadFiles })
         <div class="border-t border-[#ECECEF] px-2.5 py-1.5 text-[10.5px] leading-snug text-[#8A8A93]">{{ $t('chat.0255') }}</div>
       </div>
 
-      <div v-if="slashOpen" class="absolute bottom-full mb-2 left-0 right-0 sm:right-auto sm:w-72 rounded-2xl bg-white/95 backdrop-blur border border-[#E4E4E8] shadow-[0_10px_30px_rgba(0,0,0,0.08)] p-1 z-30 text-xs animate-popover">
+      <div v-if="slashOpen" data-testid="slash-dropdown" class="absolute bottom-full mb-2 left-0 right-0 sm:right-auto sm:w-72 rounded-2xl bg-white/95 backdrop-blur border border-[#E4E4E8] shadow-[0_10px_30px_rgba(0,0,0,0.08)] p-1 z-30 text-xs animate-popover">
         <div class="px-2.5 py-1.5 text-[11px] font-medium text-[#8A8A93]">{{ $t('chat.0126') }}</div>
         <button v-for="(item, idx) in slashCandidates" :key="item.cmd" type="button" class="w-full px-2.5 py-2 rounded-xl pressable text-left" :class="idx === slashIndex ? 'bg-[#F1F1F3]' : 'hover:bg-[#F7F7F8]'" @mouseenter="slashIndex = idx" @click="runSlash(item)">
           <div class="font-medium text-[#111113]">{{ item.cmd }} · {{ item.label }}</div>
@@ -299,7 +311,7 @@ defineExpose({ insertText, setQuote, uploadFiles })
       <div class="rounded-[22px] border border-[#E5E5EA] bg-[#F5F5F7] focus-within:bg-white focus-within:border-[#C7C7D1] focus-within:shadow-[0_6px_22px_rgba(0,0,0,0.06)] transition-[background-color,border-color,box-shadow] overflow-hidden">
         <ComposerRecordingBanner :state="dictation.state" :seconds="dictation.seconds" @cancel="cancelDictation" />
         <ComposerAttachmentStrip :attachments="pendingAttachments" :uploading="uploading" @remove="pendingAttachments.splice($event, 1)" />
-        <textarea ref="inputRef" v-model="draft" rows="1" :placeholder="channel ? $t('chat.0128', { 0: channel.name }) : $t('chat.0129')" class="w-full min-h-[42px] sm:min-h-[48px] max-h-[120px] sm:max-h-[136px] px-4 pt-3 pb-1 resize-none text-[16px] sm:text-[14px] text-[#111113] placeholder:text-[#8A8A93] focus:outline-none leading-relaxed bg-transparent overflow-y-auto feishu-scroll" @keydown="onKeydown" @paste="onPaste" />
+        <textarea ref="inputRef" v-model="draft" rows="1" :placeholder="channel ? $t('chat.0128', { 0: channel.name }) : $t('chat.0129')" class="w-full min-h-[42px] sm:min-h-[48px] max-h-[120px] sm:max-h-[136px] px-4 pt-3 pb-1 resize-none text-[16px] sm:text-[14px] text-[#111113] placeholder:text-[#8A8A93] focus:outline-none leading-relaxed bg-transparent overflow-y-auto feishu-scroll" @keydown="onKeydown" @paste="onPaste" @focus="mentionOpen = props.channel?.channel_type === 'group' && mentionMatch !== null" />
         <input ref="fileInputRef" type="file" accept="image/*,video/mp4,video/webm,video/quicktime,audio/*,.pdf,.txt,.md,.csv,.json,.zip,.docx,.xlsx,.pptx" multiple class="hidden" @change="fileInputRef?.files && uploadFiles(fileInputRef.files)" />
         <ComposerToolbar ref="toolbarRef" :channel-id="channel?.id ?? 0" :agent-id="dictationAgentId" :group="channel?.channel_type === 'group'" :can-send="canSend" :uploading="uploading" :sending="sending" @more="toolSheetOpen = true" @action="onToolAction" @insert="insertText" @transcribed="onDictated" @dictation-state="onDictationState" @error="emit('toast', { text: $event, tone: 'error' })" @send="submitMessage" />
       </div>

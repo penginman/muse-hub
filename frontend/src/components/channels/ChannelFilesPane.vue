@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Image as ImageIcon, ImageOff, FileText, Download, LocateFixed, RefreshCw } from 'lucide-vue-next'
-import { getStoredToken } from '@/api/client'
+import { ensureDownloadTicket, withDownloadTicket } from '@/api/downloadTicket'
 import { formatChatTime, formatDateDivider } from '@/utils/chatTime'
 import SkeletonList from '@/components/shared/SkeletonList.vue'
 import type { MessageAttachment, MessageOut } from '@/types/muse'
@@ -55,10 +55,7 @@ function chipClass(active: boolean): string {
 }
 
 function mediaSrc(att: MessageAttachment): string {
-  const token = getStoredToken()
-  if (!token) return att.url
-  if (!att.url.startsWith('/api/media/') && !att.url.startsWith('/api/agents/')) return att.url
-  return `${att.url}${att.url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
+  return withDownloadTicket(att.url)
 }
 
 function formatSize(bytes?: number): string {
@@ -173,7 +170,7 @@ function retryImage(key: string) {
               <button type="button" :title="$t('common.0851')" :aria-label="$t('common.0851')" class="w-10 h-10 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg hover:bg-[#F4F4F5] hover:text-[#111113] text-[#52525B]" @click="emit('jumpMessage', it.msgId)">
                 <LocateFixed class="w-3.5 h-3.5" />
               </button>
-              <a :href="mediaSrc(it.att)" :download="it.att.filename" target="_blank" rel="noopener" :title="$t('common.0889')" :aria-label="$t('common.0889')" class="w-10 h-10 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg hover:bg-[#F4F4F5] hover:text-[#111113] text-[#52525B]">
+              <a :href="mediaSrc(it.att)" :download="it.att.filename" target="_blank" rel="noopener" @mouseenter="ensureDownloadTicket" @focus="ensureDownloadTicket" @pointerdown="ensureDownloadTicket" :title="$t('common.0889')" :aria-label="$t('common.0889')" class="w-10 h-10 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg hover:bg-[#F4F4F5] hover:text-[#111113] text-[#52525B]">
                 <Download class="w-3.5 h-3.5" />
               </a>
             </div>

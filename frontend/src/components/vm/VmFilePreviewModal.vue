@@ -7,6 +7,7 @@ import {
   AlertTriangle, Download, Eye, FileText, Film, Image as ImageIcon, Loader2, Pencil, Save, X,
 } from 'lucide-vue-next'
 import { workspaceApi } from '@/api/workspace'
+import { ensureDownloadTicket } from '@/api/downloadTicket'
 import { classifyVmFile, formatBytes, isPreviewableText, workspaceExtApi, type VmTextFilePayload } from '@/api/workspaceExt'
 import { getVmFileCache, setVmFileCache } from './vmFileCache'
 import type { AgentOut, VmFileEntry } from '@/types/muse'
@@ -139,6 +140,7 @@ watch([() => props.agent?.id, () => props.entry?.path], () => { void load() }, {
           </div>
           <a
             :href="downloadUrl"
+            @mouseenter="ensureDownloadTicket" @focus="ensureDownloadTicket" @pointerdown="ensureDownloadTicket"
             class="inline-flex items-center gap-1 rounded-lg bg-[#F4F4F6] px-2.5 py-1.5 text-[11px] font-medium text-[#18181B] hover:bg-[#E4E4E8] dark:bg-[#18181B]/15 dark:text-[#D4D4D8] dark:hover:bg-[#18181B]/25"
             download
           >
@@ -169,7 +171,7 @@ watch([() => props.agent?.id, () => props.entry?.path], () => { void load() }, {
           <div v-else-if="isText && !isBinary" class="flex h-full flex-col gap-2">
             <div v-if="truncated" class="flex flex-wrap items-center gap-2 rounded-lg bg-[#FFFBEB] px-3 py-2 text-[11px] text-[#B45309] dark:bg-[#B45309]/15 dark:text-[#B45309]">
               <span>{{ $t('vm.0090') }}</span>
-              <a :href="downloadUrl" download class="inline-flex items-center gap-1 font-medium underline underline-offset-2">
+              <a :href="downloadUrl" download @mouseenter="ensureDownloadTicket" @focus="ensureDownloadTicket" @pointerdown="ensureDownloadTicket" class="inline-flex items-center gap-1 font-medium underline underline-offset-2">
                 <Download class="h-3 w-3" />{{ $t('vm.0091') }}</a>
             </div>
             <textarea
@@ -188,7 +190,7 @@ watch([() => props.agent?.id, () => props.entry?.path], () => { void load() }, {
             <p class="text-[12px] text-[#52525B] dark:text-[#8A8A93]">
               {{ isBinary ? $t('vm.0093', { 0: formatBytes(size) }) : $t('vm.0094') }}
             </p>
-            <a :href="downloadUrl" class="inline-flex items-center gap-1 rounded-lg bg-[#18181B] px-3 py-1.5 text-[12px] font-medium text-white" download>
+            <a :href="downloadUrl" @mouseenter="ensureDownloadTicket" @focus="ensureDownloadTicket" @pointerdown="ensureDownloadTicket" class="inline-flex items-center gap-1 rounded-lg bg-[#18181B] px-3 py-1.5 text-[12px] font-medium text-white" download>
               <Download class="h-3.5 w-3.5" />{{ $t('vm.0095') }}{{ formatBytes(size) }}）
             </a>
           </div>

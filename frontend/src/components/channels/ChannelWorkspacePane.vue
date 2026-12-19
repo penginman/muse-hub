@@ -2,7 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { AlertTriangle, Brain, CheckCircle2, Download, FileText, Image as ImageIcon, Loader2, LocateFixed, Lock, Paperclip, RefreshCw } from 'lucide-vue-next'
 import { channelApi } from '@/api/channels'
-import { ApiError, getStoredToken } from '@/api/client'
+import { ApiError } from '@/api/client'
+import { ensureDownloadTicket, withDownloadTicket } from '@/api/downloadTicket'
 import { t as i18nText } from '@/i18n'
 import type { MessageAttachment, MessageOut, SharedWorkspaceFile, SharedWorkspaceOut } from '@/types/muse'
 import { parseUtcIso } from '@/utils/chatTime'
@@ -85,10 +86,7 @@ async function loadWorkspace() {
 }
 
 function mediaSrc(att: MessageAttachment): string {
-  const token = getStoredToken()
-  if (!token) return att.url
-  if (!att.url.startsWith('/api/media/') && !att.url.startsWith('/api/agents/')) return att.url
-  return `${att.url}${att.url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
+  return withDownloadTicket(att.url)
 }
 
 function formatSize(bytes?: number): string {
@@ -264,7 +262,7 @@ watch(() => props.channelId, () => { void loadWorkspace() }, { immediate: true }
           </button>
           <a
             :href="mediaSrc(item.att)"
-            :download="item.att.filename"
+            :download="item.att.filename" @mouseenter="ensureDownloadTicket" @focus="ensureDownloadTicket" @pointerdown="ensureDownloadTicket"
             target="_blank"
             rel="noopener"
             class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[#52525B] hover:bg-[#F4F4F5] hover:text-[#111113] sm:h-7 sm:w-7"

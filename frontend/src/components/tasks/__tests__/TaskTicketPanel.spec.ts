@@ -66,6 +66,22 @@ describe('TaskTicketPanel', () => {
     wrapper.unmount()
   })
 
+  it('refreshKey 变化（ticket.updated）防抖重拉列表', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = mount(TaskTicketPanel, { props: { channelId: 7, agents, refreshKey: 0 } })
+      await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1))
+      await wrapper.setProps({ refreshKey: 1 })
+      await wrapper.setProps({ refreshKey: 2 })
+      expect(list).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(350)
+      expect(list).toHaveBeenCalledTimes(2)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('轻量建单三项提交新接口', async () => {
     create.mockResolvedValue({ id: 9 })
     const wrapper = mount(TaskTicketPanel, { props: { channelId: 7, agents } })

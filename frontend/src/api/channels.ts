@@ -1,4 +1,5 @@
-import { apiRequest, getStoredToken } from './client'
+import { apiRequest } from './client'
+import { withDownloadTicket } from './downloadTicket'
 import type {
   ChannelMemberOut,
   ChannelOut,
@@ -73,12 +74,8 @@ export const channelApi = {
     if (beforeId) q.set('before_id', String(beforeId))
     return apiRequest<PageData<MessageOut>>(`/api/channels/${channelId}/messages?${q.toString()}`)
   },
-  exportUrl: (channelId: number) => {
-    const token = getStoredToken()
-    const q = new URLSearchParams({ format: 'markdown' })
-    if (token) q.set('token', token)
-    return `/api/channels/${channelId}/export?${q.toString()}`
-  },
+  exportUrl: (channelId: number) =>
+    withDownloadTicket(`/api/channels/${channelId}/export?format=markdown`),
   postMessage: (
     channelId: number,
     content: string,

@@ -24,6 +24,21 @@ describe('@admin 高亮', () => {
     expect(html).toContain('@muse-63rw</span>')
   })
 
+  it('@智能体显示备注名而非唯一 ID，handle 保留在 title，未知 handle 原样', () => {
+    const html = parseMarkdownBlocks('@muse-2vmj 已推送，@muse-unknown 也看看', {
+      mentionNames: { 'muse-2vmj': '星火' },
+    }).map((b) => b.html).join('')
+    expect(html).toContain('@星火</span>')
+    expect(html).toContain('title="@muse-2vmj"')
+    expect(html).toContain('@muse-unknown</span>')
+    // 转义的讨论提及仍显示 handle，不换备注名
+    const escaped = parseMarkdownBlocks('讨论 \\@muse-2vmj', {
+      mentionNames: { 'muse-2vmj': '星火' },
+    }).map((b) => b.html).join('')
+    expect(escaped).toContain('@muse-2vmj')
+    expect(escaped).not.toContain('@星火')
+  })
+
   it('@administrator 不误判，代码块内不算提及', () => {
     expect(hasAdminMention('@admin 请拍板')).toBe(true)
     expect(hasAdminMention('请 @admin，谢谢')).toBe(true)
@@ -96,6 +111,22 @@ describe('AdminMentionsButton @我的入口', () => {
     await flushPromises()
     expect(wrapper.emitted('jumpMessage')).toEqual([[42]])
     expect(markRead).toHaveBeenCalledWith(7, 42)
+    wrapper.unmount()
+  })
+
+  it('手机端下拉全宽定位不溢出屏幕，桌面端仍锚定按钮', async () => {
+    listMine.mockResolvedValue({ items: [], unreadCount: 0 })
+    const wrapper = mount(AdminMentionsButton, { props: { channelId: 7 } })
+    await flushPromises()
+    await wrapper.find('button').trigger('click')
+    await flushPromises()
+    const dropdown = wrapper.find('[data-testid="mentions-dropdown"]')
+    expect(dropdown.exists()).toBe(true)
+    const classes = dropdown.classes()
+    expect(classes).toContain('fixed')
+    expect(classes).toContain('inset-x-3')
+    expect(classes).toContain('sm:absolute')
+    expect(classes).toContain('sm:w-[300px]')
     wrapper.unmount()
   })
 

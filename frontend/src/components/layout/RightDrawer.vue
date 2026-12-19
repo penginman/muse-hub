@@ -17,7 +17,7 @@ import { useMobileLayer, useOverlayLayer } from '@/components/layout/overlayLaye
 
 const props = defineProps<{
   open: boolean; activeTab: RightDrawerTab; channelId: number | null; tasks: TaskOut[]; museNativeTasks: MuseNativeTaskOut[];
-  museNativeLoading: boolean; agents: AgentOut[]; channels: ChannelOut[]; messages: MessageOut[]; contextBundle: ContextBundleOut | null; loading?: boolean
+  museNativeLoading: boolean; agents: AgentOut[]; channels: ChannelOut[]; messages: MessageOut[]; contextBundle: ContextBundleOut | null; loading?: boolean; ticketRefreshKey?: number
 }>()
 
 const emit = defineEmits<{
@@ -150,6 +150,7 @@ watch(
       :channel-id="channelId"
       :agents="agents"
       :legacy-tasks="tasks"
+      :refresh-key="ticketRefreshKey"
       @toast="emit('toast', $event)"
       @jump-message="emit('jumpMessage', $event)"
     />

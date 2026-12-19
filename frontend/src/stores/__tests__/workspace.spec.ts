@@ -100,6 +100,15 @@ describe('workspace store 部分失败容错', () => {
     expect(store.channels[0].members[1].custom_avatar_url).toBeNull()
   })
 
+  it('ticket.updated 只为当前频道 bump 任务单刷新序号', () => {
+    const store = useWorkspaceStore()
+    store.activeChannelId = 7
+    store.handleWsEvent({ channel_id: 7, kind: 'ticket.updated', payload: { id: 14 } })
+    store.handleWsEvent({ channel_id: 8, kind: 'ticket.updated', payload: { id: 15 } })
+    store.handleWsEvent({ channel_id: 7, kind: 'ticket.created', payload: { id: 16 } })
+    expect(store.ticketRefreshSeq).toBe(2)
+  })
+
   it('删除消息和清空频道同步缓存，切回不诈尸', async () => {
     const msg = { id: 1, sender_name: 'a', content: 'hi' } as never
     channelApi.listMessages.mockResolvedValue({ items: [msg], has_more: false })

@@ -74,6 +74,34 @@ describe('ChatComposer 输入与多频道隔离', () => {
     wrapper.unmount()
   })
 
+  it('@下拉点击外部关闭，草稿保留，重新聚焦或继续输入再打开', async () => {
+    const members = [
+      { id: 3, handle: 'muse-2vmj', display_name: '星火', role: 'worker', status: 'idle', transport: 'muse_direct' },
+    ] as AgentOut[]
+    const wrapper = mount(ChatComposer, {
+      props: { channel: channel(1), channelMembers: members },
+      attachTo: document.body,
+    })
+    const textarea = wrapper.get('textarea')
+    await textarea.setValue('@星')
+    expect(wrapper.find('[data-testid="mention-dropdown"]').exists()).toBe(true)
+
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="mention-dropdown"]').exists()).toBe(false)
+    expect(textarea.element.value).toBe('@星')
+
+    await textarea.trigger('focus')
+    expect(wrapper.find('[data-testid="mention-dropdown"]').exists()).toBe(true)
+
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="mention-dropdown"]').exists()).toBe(false)
+    await textarea.setValue('@星火')
+    expect(wrapper.find('[data-testid="mention-dropdown"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('发送失败保留草稿，超时后提示且可再次发送', async () => {
     vi.useFakeTimers()
     const wrapper = mount(ChatComposer, { props: { channel: channel(1), channelMembers: [agent] } })

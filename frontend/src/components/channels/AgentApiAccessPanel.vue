@@ -78,6 +78,11 @@ onMounted(load)
         <span v-if="agentHandle" class="font-normal text-[#8A8A93]">@{{ agentHandle }}</span>
       </span>
       <span
+        v-if="access && !access.exists"
+        data-testid="api-access-not-created"
+        class="rounded-full bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-medium text-[#92400E] dark:bg-[#92400E]/25 dark:text-[#FCD34D]"
+      >{{ $t('layout.0145') }}</span>
+      <span
         v-if="access?.revoked"
         class="rounded-full bg-[#FEF2F2] px-1.5 py-0.5 text-[10px] font-medium text-[#DC2626] dark:bg-[#DC2626]/15"
       >{{ $t('layout.0128') }}</span>
@@ -124,7 +129,7 @@ onMounted(load)
             :aria-checked="permission.enabled"
             :aria-label="permission.label"
             :data-testid="`permission-${permission.key}`"
-            :disabled="busyKey !== null || access.revoked"
+            :disabled="busyKey !== null || access.revoked || !access.exists"
             class="relative h-5 w-9 shrink-0 rounded-full transition-colors pressable disabled:opacity-50"
             :class="permission.enabled ? 'bg-[#18181B] dark:bg-[#E4E4E7]' : 'bg-[#E4E4E8] dark:bg-white/15'"
             @click="togglePermission(permission)"
@@ -145,12 +150,12 @@ onMounted(load)
           class="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-xl border border-[#E4E4E8] bg-white px-2 text-[11.5px] font-medium text-[#52525B] pressable disabled:opacity-50 dark:hover:bg-white/10"
           @click="runAction('rotate')"
         >
-          <RefreshCw class="h-3.5 w-3.5" />{{ confirming === 'rotate' ? $t('layout.0137') : $t('layout.0135') }}
+          <RefreshCw class="h-3.5 w-3.5" />{{ confirming === 'rotate' ? $t('layout.0137') : (access.exists ? $t('layout.0135') : $t('layout.0146')) }}
         </button>
         <button
           type="button"
           data-testid="api-access-revoke"
-          :disabled="busyKey !== null || access.revoked"
+          :disabled="busyKey !== null || access.revoked || !access.exists"
           class="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-xl border border-[#FECACA] bg-white px-2 text-[11.5px] font-medium text-[#DC2626] pressable disabled:opacity-50 dark:border-[#DC2626]/40 dark:hover:bg-[#DC2626]/10"
           @click="runAction('revoke')"
         >

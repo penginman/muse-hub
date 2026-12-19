@@ -4,6 +4,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { confirmDialog } from '@/composables/useConfirm'
 import { ArrowUp, Download, FileArchive, FileCode2, FileText, Film, Folder, FolderPlus, Image as ImageIcon, Loader2, Pencil, Search, Trash2, Upload, X } from 'lucide-vue-next'
 import { workspaceApi } from '@/api/workspace'
+import { ensureDownloadTicket } from '@/api/downloadTicket'
 import { classifyVmFile, formatBytes, workspaceExtApi, type VmFileKind } from '@/api/workspaceExt'
 import VmFilePreviewModal from './VmFilePreviewModal.vue'
 import { breadcrumbState, failText, parentOf, validName } from './vmFileUtils'
@@ -250,7 +251,7 @@ watch(
         <input v-model="keyword" type="text" :placeholder="$t('common.8926')"
           class="h-7 w-[150px] rounded-lg border border-[#EAEAEF] bg-white pl-7 pr-2 text-[12px] text-[#111113] outline-none focus:border-[#18181B] dark:border-white/10 dark:bg-[#111113] dark:text-[#E4E4E7]" />
       </div>
-      <a v-if="agent && currentDir" :href="workspaceApi.exportVmPathUrl(agent.id, currentDir)"
+      <a v-if="agent && currentDir" :href="workspaceApi.exportVmPathUrl(agent.id, currentDir)" @mouseenter="ensureDownloadTicket" @focus="ensureDownloadTicket" @pointerdown="ensureDownloadTicket"
         class="inline-flex h-7 items-center gap-1 rounded-lg border border-[#EAEAEF] px-2 text-[12px] text-[#52525B] hover:bg-[#F4F4F5] dark:border-white/10 dark:text-[#8A8A93] dark:hover:bg-white/5">
         <FileArchive class="h-3.5 w-3.5" />{{ $t('vm.0108') }}</a>
       <button type="button" class="inline-flex h-7 items-center gap-1 rounded-lg bg-[#F4F4F6] px-2 text-[12px] font-medium text-[#18181B] hover:bg-[#E4E4E8] dark:bg-[#18181B]/15 dark:text-[#D4D4D8] dark:hover:bg-[#18181B]/25" @click="openNameEditor('create')">
@@ -283,7 +284,7 @@ watch(
           <span class="hidden w-[76px] shrink-0 text-right text-[11px] tabular-nums text-[#8A8A93] sm:inline">{{ item.is_dir ? $t('vm.0113') : formatBytes(item.size) }}</span>
           <span class="hidden w-[118px] shrink-0 text-right text-[11px] tabular-nums text-[#8A8A93] md:inline">{{ modifiedText(item) }}</span>
           <span v-if="currentDir" class="flex shrink-0 items-center gap-0.5 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100">
-            <a v-if="!item.is_dir" :href="downloadUrl(item)" download :title="$t('agents.0369')" class="rounded p-1 text-[#52525B] hover:bg-[#F4F4F6] hover:text-[#18181B] dark:text-[#8A8A93] dark:hover:bg-white/10" @click.stop><Download class="h-3.5 w-3.5" /></a>
+            <a v-if="!item.is_dir" :href="downloadUrl(item)" download @mouseenter="ensureDownloadTicket" @focus="ensureDownloadTicket" @pointerdown="ensureDownloadTicket" :title="$t('agents.0369')" class="rounded p-1 text-[#52525B] hover:bg-[#F4F4F6] hover:text-[#18181B] dark:text-[#8A8A93] dark:hover:bg-white/10" @click.stop><Download class="h-3.5 w-3.5" /></a>
             <span class="cursor-pointer rounded p-1 text-[#52525B] hover:bg-[#F4F4F6] hover:text-[#18181B] dark:text-[#8A8A93] dark:hover:bg-white/10" :title="$t('agents.0273')" @click.stop="openNameEditor('rename', item)"><Pencil class="h-3.5 w-3.5" /></span>
             <span class="cursor-pointer rounded p-1 text-[#52525B] hover:bg-[#FEF2F2] hover:text-[#B42318] dark:text-[#8A8A93] dark:hover:bg-[#B42318]/15" :title="$t('agents.0270')" @click.stop="removeEntry(item)"><Trash2 class="h-3.5 w-3.5" /></span>
           </span>

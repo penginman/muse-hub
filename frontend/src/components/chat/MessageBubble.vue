@@ -126,9 +126,19 @@ function startTyping() {
   }, 24)
 }
 
+const mentionNames = computed(() => {
+  const names: Record<string, string> = {}
+  for (const agent of props.agents ?? []) {
+    if (agent.handle && agent.display_name) names[agent.handle] = agent.display_name
+  }
+  return names
+})
 const visibleBlocks = computed(() =>
   shownContent.value
-    ? parseMarkdownBlocks(shownContent.value, { cache: shownContent.value === displayContent.value })
+    ? parseMarkdownBlocks(shownContent.value, {
+        cache: shownContent.value === displayContent.value,
+        mentionNames: mentionNames.value,
+      })
     : [],
 )
 

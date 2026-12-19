@@ -113,13 +113,14 @@ onUnmounted(() => {
       <span class="hidden sm:inline">{{ $t('chat.0251') }}</span>
       <span
         v-if="unreadCount > 0"
-        class="absolute -right-1 -top-1 min-w-[16px] rounded-full bg-[#F59E0B] px-1 text-center text-[10px] font-semibold leading-4 text-white"
+        class="absolute -right-0.5 -top-0.5 sm:-right-1 sm:-top-1 min-w-[16px] rounded-full bg-[#F59E0B] px-1 text-center text-[10px] font-semibold leading-4 text-white"
       >{{ unreadCount > 99 ? '99+' : unreadCount }}</span>
     </button>
 
     <span
       v-if="open"
-      class="absolute right-0 top-full z-30 mt-1.5 block w-[300px] max-w-[86vw] overflow-hidden rounded-2xl border border-[#E4E4E8] bg-white shadow-lg"
+      data-testid="mentions-dropdown"
+      class="fixed inset-x-3 top-[64px] z-30 block overflow-hidden rounded-2xl border border-[#E4E4E8] bg-white shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1.5 sm:w-[300px] sm:max-w-[86vw]"
       role="menu"
       :aria-label="$t('chat.0254')"
     >

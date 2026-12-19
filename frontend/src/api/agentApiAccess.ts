@@ -3,7 +3,7 @@ import { apiRequest } from './client'
 /**
  * Agent API access panel contract (proposed; align with backend):
  *   GET  /api/agents/{id}/api-access
- *     -> { token_hash_masked, permissions: [{key, label, enabled}],
+ *     -> { exists, token_hash_masked, permissions: [{key, label, enabled}],
  *          last_used_at, token_created_at, revoked }
  *   PUT  /api/agents/{id}/api-access/permissions  {key, enabled}
  *   POST /api/agents/{id}/api-access/revoke
@@ -17,6 +17,8 @@ export interface AgentApiPermission {
 }
 
 export interface AgentApiAccess {
+  /** False when no token has been issued yet; permissions are then defaults. */
+  exists: boolean
   tokenHashMasked: string | null
   permissions: AgentApiPermission[]
   lastUsedAt: string | null
@@ -62,6 +64,7 @@ export function normalizeAgentApiAccess(payload: unknown): AgentApiAccess {
   const raw = (payload ?? {}) as Raw
   const masked = raw.token_hash_masked ?? raw.token_masked ?? raw.hash_masked
   return {
+    exists: typeof raw.exists === 'boolean' ? raw.exists : Boolean(masked),
     tokenHashMasked: typeof masked === 'string' && masked ? masked : null,
     permissions: normalizePermissions(raw.permissions),
     lastUsedAt: typeof raw.last_used_at === 'string' ? raw.last_used_at : null,

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Paperclip, RotateCcw, X } from 'lucide-vue-next'
-import { getStoredToken } from '@/api/client'
+import { withDownloadTicket } from '@/api/downloadTicket'
 import type { MessageAttachment } from '@/types/muse'
 
 const props = defineProps<{
@@ -15,9 +15,7 @@ const emit = defineEmits<{
 }>()
 
 function mediaSrc(att: MessageAttachment): string {
-  const token = getStoredToken()
-  if (!token || !att.url.startsWith('/api/media/')) return att.url
-  return `${att.url}?token=${encodeURIComponent(token)}`
+  return withDownloadTicket(att.url)
 }
 
 function isFailed(index: number): boolean {

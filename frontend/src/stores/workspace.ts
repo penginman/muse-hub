@@ -40,6 +40,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const lastPreviewByChannel = ref<Record<number, string>>({})
   const toasts = ref<ToastItem[]>([])
   const latestHandshakedAgentId = ref<number | null>(null)
+  // Bumped on ticket.updated for the active channel; the task tab watches it.
+  const ticketRefreshSeq = ref(0)
   let toastSeq = 0
   const toastTimers = new Map<number, number>()
   let lastToast: { text: string; tone: ToastItem['tone']; at: number; id: number } | null = null
@@ -308,6 +310,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       taskApi.list(chId, 1, 50).then((r) => (tasks.value = r.items)).catch(() => {})
       return
     }
+    if ((kind === 'ticket.updated' || kind === 'ticket.created') && chId === activeChannelId.value) {
+      ticketRefreshSeq.value += 1
+      return
+    }
     if (kind === 'muse.tasks.updated' && chId === activeChannelId.value) {
       loadMuseNativeTasks(chId)
       return
@@ -379,7 +385,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   return {
     channels, agents, activeChannelId, activeChannel, messages, hasMoreMessages, loadingOlderMessages, loadingMessages, initialLoading,
     tasks, museNativeTasks, museNativeLoading, interactions, contextBundle, unreadByChannel, lastPreviewByChannel,
-    toasts, latestHandshakedAgentId, pendingInteractions, totalUnread, onlineAgentCount, pushToast, refreshAll,
+    toasts, latestHandshakedAgentId, ticketRefreshSeq, pendingInteractions, totalUnread, onlineAgentCount, pushToast, refreshAll,
     loadActiveChannelData, loadOlderMessages, loadMuseNativeTasks, selectChannel, openDmWithAgent, bindRealtime, handleWsEvent,
     teardownRealtime, upsertMessage, removeMessage, clearChannelMessages, dropChannelCache,
   }

@@ -142,5 +142,7 @@ export default {
   "layout.0141": "清空搜索",
   "layout.0142": "暂无未读会话",
   "layout.0143": "未找到匹配的群聊或成员",
-  "layout.0144": "显示全部"
+  "layout.0144": "显示全部",
+  "layout.0145": "未创建令牌",
+  "layout.0146": "生成令牌"
 } as const

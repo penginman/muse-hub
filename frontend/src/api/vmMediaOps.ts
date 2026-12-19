@@ -1,4 +1,5 @@
-import { apiRequest, getStoredToken } from './client'
+import { apiRequest } from './client'
+import { appendTicket, downloadTicket, ensureDownloadTicket } from './downloadTicket'
 
 export interface FleetGalleryItem {
   name: string
@@ -53,12 +54,9 @@ export interface FleetVmPreviewsOut {
 
 function mediaQuery(path: string, ticket?: string): string {
   const params = new URLSearchParams({ path })
-  if (ticket) {
-    params.set('ticket', ticket)
-  } else {
-    const token = getStoredToken()
-    if (token) params.set('token', token)
-  }
+  const value = ticket ?? downloadTicket.value
+  if (value) params.set('ticket', value)
+  else void ensureDownloadTicket()
   return params.toString()
 }
 
@@ -68,9 +66,9 @@ export const vmMediaOpsApi = {
 
   previewUrl: (agentId: number, taskId: string, sha256: string, ticket?: string) => {
     const base = `/api/agents/${agentId}/vm-preview/${encodeURIComponent(taskId)}/${encodeURIComponent(sha256)}`
-    if (ticket) return `${base}?ticket=${encodeURIComponent(ticket)}`
-    const token = getStoredToken()
-    return token ? `${base}?token=${encodeURIComponent(token)}` : base
+    const value = ticket ?? downloadTicket.value
+    if (!value) void ensureDownloadTicket()
+    return appendTicket(base, value)
   },
 
   getGallery: (query = '', limit = 40) => {

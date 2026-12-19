@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive } from 'vue'
 import { Download, Film, ImageOff, Maximize2, Music, RotateCcw } from 'lucide-vue-next'
-import { getStoredToken } from '@/api/client'
+import { ensureDownloadTicket, refreshDownloadTicket, withDownloadTicket } from '@/api/downloadTicket'
 import type { MessageAttachment } from '@/types/muse'
 
 const props = defineProps<{ attachments: MessageAttachment[] }>()
@@ -17,10 +17,7 @@ const emit = defineEmits<{
 }>()
 
 function mediaSrc(att: MessageAttachment): string {
-  const token = getStoredToken()
-  if (!token) return att.url
-  if (!att.url.startsWith('/api/media/') && !att.url.startsWith('/api/agents/')) return att.url
-  return `${att.url}${att.url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
+  return withDownloadTicket(att.url)
 }
 
 function formatSize(bytes?: number): string {
@@ -51,6 +48,8 @@ function failImage(att: MessageAttachment): void {
 }
 
 function retryImage(att: MessageAttachment): void {
+  // A failed load may be an expired ticket: fetch a fresh one before retrying.
+  void refreshDownloadTicket()
   imgFailed[att.file_id] = false
   imgLoaded[att.file_id] = false
   retrySeq[att.file_id] = (retrySeq[att.file_id] ?? 0) + 1
@@ -92,6 +91,7 @@ function failVideo(att: MessageAttachment): void {
           :href="mediaSrc(att)"
           :download="att.filename"
           target="_blank"
+          @mouseenter="ensureDownloadTicket" @focus="ensureDownloadTicket" @pointerdown="ensureDownloadTicket"
           rel="noopener"
           :title="$t('common.3074')"
           class="absolute top-2 right-2 w-10 h-10 lg:w-7 lg:h-7 rounded-lg bg-black/55 text-white flex items-center justify-center opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity pressable"
@@ -116,7 +116,7 @@ function failVideo(att: MessageAttachment): void {
           <span class="flex items-center gap-2 shrink-0">
             <button type="button" class="pressable text-[#18181B] hover:underline inline-flex items-center gap-0.5 font-medium max-sm:min-h-10" @click="openVideo(att)">
               <Maximize2 class="w-3 h-3" />{{ $t('chat.0193') }}</button>
-            <a :href="mediaSrc(att)" :download="att.filename" target="_blank" rel="noopener" class="pressable text-[#18181B] hover:underline inline-flex items-center gap-0.5 font-medium max-sm:min-h-10">
+            <a :href="mediaSrc(att)" :download="att.filename" target="_blank" rel="noopener" class="pressable text-[#18181B] hover:underline inline-flex items-center gap-0.5 font-medium max-sm:min-h-10" @mouseenter="ensureDownloadTicket" @focus="ensureDownloadTicket" @pointerdown="ensureDownloadTicket">
               <Download class="w-3 h-3" />{{ $t('agents.0369') }}</a>
           </span>
         </div>
@@ -128,7 +128,7 @@ function failVideo(att: MessageAttachment): void {
             <Music class="w-3.5 h-3.5 text-[#52525B] shrink-0" />
             <span class="truncate">{{ att.filename }}</span>
           </span>
-          <a :href="mediaSrc(att)" :download="att.filename" target="_blank" rel="noopener" class="pressable text-[#18181B] hover:underline shrink-0 max-sm:min-h-10 max-sm:inline-flex max-sm:items-center">{{ $t('agents.0369') }}</a>
+          <a :href="mediaSrc(att)" :download="att.filename" target="_blank" rel="noopener" class="pressable text-[#18181B] hover:underline shrink-0 max-sm:min-h-10 max-sm:inline-flex max-sm:items-center" @mouseenter="ensureDownloadTicket" @focus="ensureDownloadTicket" @pointerdown="ensureDownloadTicket">{{ $t('agents.0369') }}</a>
         </div>
         <audio :src="mediaSrc(att)" controls preload="metadata" class="w-full h-8" />
       </div>
@@ -161,6 +161,7 @@ function failVideo(att: MessageAttachment): void {
           :href="mediaSrc(att)"
           :download="att.filename"
           target="_blank"
+          @mouseenter="ensureDownloadTicket" @focus="ensureDownloadTicket" @pointerdown="ensureDownloadTicket"
           rel="noopener"
           :title="$t('common.3229')"
           class="w-10 h-10 lg:w-7 lg:h-7 rounded-lg hover:bg-white text-[#52525B] flex items-center justify-center shrink-0 pressable"
