@@ -8,7 +8,8 @@ import SkeletonList from '@/components/shared/SkeletonList.vue'
 import YoloNoticePill from '@/components/shared/YoloNoticePill.vue'
 import OnboardingGuideCard from '@/components/chat/OnboardingGuideCard.vue'
 import { formatChatTime, formatDateDivider, localDayKey } from '@/utils/chatTime'
-import { computeVirtualWindow, estimateMessageHeight, prefixSums } from '@/utils/virtualWindow'
+import { prefixSums } from '@/utils/virtualWindow'
+import { useVirtualMessageWindow } from '@/composables/useVirtualMessageWindow'
 import type { AgentOut, ChannelOut, InteractionOut, MessageOut, TaskOut } from '@/types/muse'
 
 const props = defineProps<{
@@ -52,90 +53,18 @@ let observer: ResizeObserver | null = null
 let stickToBottom = true
 let lastScrollTop = 0
 
-/**
- * Message-list virtualization (#38): above the threshold only the
- * viewport window (plus overscan) is in the DOM; spacers stand in for
- * the rest using measured row heights where available. Below the
- * threshold the list renders in full, exactly as before.
- */
-const VIRTUAL_THRESHOLD = 90
-const DATE_DIVIDER_HEIGHT = 44
-const scrollTopState = ref(0)
-const viewportHeightState = ref(0)
-const measuredHeights = new Map<number, number>()
-const measuredVersion = ref(0)
-const virtualEnabled = computed(() => props.messages.length > VIRTUAL_THRESHOLD)
-const itemHeights = computed(() => {
-  void measuredVersion.value
-  return props.messages.map((msg, idx) => {
-    const measured = measuredHeights.get(msg.id)
-    if (measured !== undefined) return measured
-    const margin = idx === 0 ? 0 : isGrouped(idx) ? 4 : 16
-    return estimateMessageHeight(msg.content, msg.sender_type)
-      + margin + (showDateDivider(idx) ? DATE_DIVIDER_HEIGHT : 0)
-  })
+const {
+  virtualEnabled, itemHeights, windowRange, visibleMessages,
+  scrollTopState, viewportHeightState, measureRows,
+} = useVirtualMessageWindow({
+  messages: () => props.messages,
+  isGrouped: (idx) => isGrouped(idx),
+  showDateDivider: (idx) => showDateDivider(idx),
+  feedRef,
+  messageNodes: () => messageNodes(),
+  isStickToBottom: () => stickToBottom,
+  onScrollCompensated: (scrollTop) => { lastScrollTop = scrollTop },
 })
-const windowRange = computed(() => {
-  if (!virtualEnabled.value) {
-    return { start: 0, end: props.messages.length, topSpacer: 0, bottomSpacer: 0, totalHeight: 0 }
-  }
-  return computeVirtualWindow(
-    itemHeights.value, scrollTopState.value, viewportHeightState.value || 600, 800,
-  )
-})
-const visibleMessages = computed(() =>
-  props.messages
-    .slice(windowRange.value.start, windowRange.value.end)
-    .map((msg, i) => ({ msg, idx: windowRange.value.start + i })),
-)
-
-let measuring = false
-function measureRows() {
-  if (!virtualEnabled.value || measuring || !feedRef.value) return
-  measuring = true
-  try {
-    const feedTop = feedRef.value.getBoundingClientRect().top
-    const indexById = new Map(props.messages.map((m, i) => [m.id, i]))
-    let changed = false
-    let deltaAboveViewport = 0
-    for (const node of messageNodes()) {
-      if (!node.offsetHeight) continue
-      const id = Number(node.dataset.msgId)
-      const idx = indexById.get(id)
-      if (idx === undefined) continue
-      const marginTop = Number.parseFloat(getComputedStyle(node).marginTop) || 0
-      const height = node.offsetHeight + marginTop
-        + (showDateDivider(idx) ? DATE_DIVIDER_HEIGHT : 0)
-      const previous = itemHeights.value[idx]
-      if (Math.abs(height - (measuredHeights.get(id) ?? previous)) < 1) continue
-      measuredHeights.delete(id)
-      measuredHeights.set(id, height)
-      // Bound the cache on very long sessions (oldest measurements go
-      // first; those rows fall back to estimates until re-rendered).
-      while (measuredHeights.size > 3000) {
-        const oldest = measuredHeights.keys().next().value
-        if (oldest === undefined) break
-        measuredHeights.delete(oldest)
-      }
-      changed = true
-      // A row wholly above the viewport changing height shifts everything
-      // below it; compensate scroll so the visible anchor does not jump.
-      if (node.getBoundingClientRect().bottom <= feedTop + 1) {
-        deltaAboveViewport += height - previous
-      }
-    }
-    if (changed) {
-      measuredVersion.value += 1
-      if (deltaAboveViewport && !stickToBottom && feedRef.value) {
-        feedRef.value.scrollTop += deltaAboveViewport
-        scrollTopState.value = feedRef.value.scrollTop
-        lastScrollTop = feedRef.value.scrollTop
-      }
-    }
-  } finally {
-    measuring = false
-  }
-}
 
 const interactionByMessageId = computed(() => new Map(props.interactions.map((item) => [item.message_id, item])))
 const taskById = computed(() => new Map(props.tasks.map((item) => [item.id, item])))
