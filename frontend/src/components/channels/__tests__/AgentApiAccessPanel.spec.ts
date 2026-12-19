@@ -123,4 +123,14 @@ describe('AgentApiAccessPanel 接口权限面板', () => {
     expect(wrapper.text()).toContain('@muse-2vmj')
     wrapper.unmount()
   })
+
+  it('embedded 时去掉自带卡片壳，融入总览样式组', async () => {
+    const wrapper = mount(AgentApiAccessPanel, { props: { agentId: 3, embedded: true } })
+    await flushPromises()
+    const root = wrapper.find('[data-testid="agent-api-access-panel"]')
+    expect(root.classes()).toContain('p-4')
+    expect(root.classes()).not.toContain('rounded-xl')
+    expect(root.classes()).not.toContain('border')
+    wrapper.unmount()
+  })
 })

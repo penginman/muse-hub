@@ -31,7 +31,7 @@ const emit = defineEmits<{
 const data = ref<OverviewOut | null>(null)
 const loading = ref(false)
 const inspecting = ref(false)
-const mobileTab = ref<'fleet' | 'tasks' | 'jobs'>('fleet')
+const mobileTab = ref<'fleet' | 'tasks' | 'jobs' | 'api'>('fleet')
 const quotaOpen = ref(false)
 const quotaAgentId = ref<number | null>(null)
 const memoryOpen = ref(false)
@@ -188,6 +188,7 @@ onMounted(load)
             <button class="flex-1 min-h-[34px] rounded-lg pressable" :class="mobileTab === 'fleet' ? 'bg-white text-[#111113] font-medium shadow-[0_1px_2px_rgba(0,0,0,0.06)]' : 'text-[#6E6E77]'" @click="mobileTab = 'fleet'">{{ $t('tasks.0050') }}</button>
             <button class="flex-1 min-h-[34px] rounded-lg pressable" :class="mobileTab === 'tasks' ? 'bg-white text-[#111113] font-medium shadow-[0_1px_2px_rgba(0,0,0,0.06)]' : 'text-[#6E6E77]'" @click="mobileTab = 'tasks'">{{ $t('tasks.0025') }}</button>
             <button class="flex-1 min-h-[34px] rounded-lg pressable" :class="mobileTab === 'jobs' ? 'bg-white text-[#111113] font-medium shadow-[0_1px_2px_rgba(0,0,0,0.06)]' : 'text-[#6E6E77]'" @click="mobileTab = 'jobs'">{{ $t('tasks.0051') }}</button>
+            <button data-testid="overview-mobile-tab-api" class="flex-1 min-h-[34px] rounded-lg pressable truncate px-1" :class="mobileTab === 'api' ? 'bg-white text-[#111113] font-medium shadow-[0_1px_2px_rgba(0,0,0,0.06)]' : 'text-[#6E6E77]'" @click="mobileTab = 'api'">{{ $t('layout.0123') }}</button>
           </div>
 
           <div class="lg:grid lg:grid-cols-[1.15fr_1fr] lg:gap-4 space-y-4 lg:space-y-0 items-start">
@@ -231,15 +232,15 @@ onMounted(load)
             </div>
           </div>
 
-          <section data-testid="overview-api-access">
-            <div class="mb-2 flex items-center justify-between gap-2">
-              <span class="text-[13px] font-semibold text-[#111113]">{{ $t('layout.0123') }}</span>
-              <span class="text-[11px] text-[#8A8A93]">{{ $t('layout.0127') }}</span>
-            </div>
-            <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <section data-testid="overview-api-access" class="rounded-2xl bg-white border border-[#EAEAEF] overflow-hidden" :class="mobileTab === 'api' ? '' : 'hidden lg:block'">
+            <div class="px-4 py-3 border-b border-[#F1F1F3] flex items-center justify-between"><span class="text-[13px] font-semibold text-[#111113]">{{ $t('layout.0123') }}</span><span class="text-[11px] text-[#8A8A93]">{{ $t('layout.0127') }}</span></div>
+            <div v-if="!agents.length" class="py-8 text-center text-xs text-[#8A8A93]">{{ $t('tasks.0054') }}</div>
+            <div v-else class="grid sm:grid-cols-2 xl:grid-cols-4">
               <AgentApiAccessPanel
                 v-for="a in agents"
                 :key="a.id"
+                embedded
+                class="border-t border-[#F1F1F3] first:border-t-0 sm:[&:nth-child(2)]:border-t-0 sm:odd:border-r xl:[&:nth-child(-n+4)]:border-t-0 xl:border-r xl:[&:nth-child(4n)]:border-r-0"
                 :agent-id="a.id"
                 :agent-name="a.display_name"
                 :agent-handle="a.handle"
