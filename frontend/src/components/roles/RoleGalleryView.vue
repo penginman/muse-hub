@@ -122,6 +122,7 @@ async function applyCardToAgent(preset: RolePreset) {
         const res = await workspaceApi.burnPersona(target.id, {
           label: preset.label, role: preset.role, tagline: preset.tagline, prompt: preset.prompt,
           backup_before_burn: backupBeforeBurn.value,
+          write_team_rules: true,
           ...(vibe ? { vibe } : {}),
         })
         soulMsg = res.backups?.length ? i18nText("roles.0185", { 0: res.backups.length }) : i18nText("roles.0186")

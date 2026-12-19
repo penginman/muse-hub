@@ -11,7 +11,7 @@ export const workspaceApi = {
       method: 'PUT',
       body: JSON.stringify({ files }),
     }),
-  burnPersona: (agentId: number, body: { label: string; role: string; tagline?: string; prompt: string; backup_before_burn?: boolean; vibe?: string }) =>
+  burnPersona: (agentId: number, body: { label: string; role: string; tagline?: string; prompt: string; backup_before_burn?: boolean; vibe?: string; write_team_rules?: boolean }) =>
     apiRequest<{ agent_id: number; written_files: string[]; backups?: string[]; persona_synced_at: string }>(`/api/agents/${agentId}/burn-persona`, {
       method: 'POST',
       body: JSON.stringify(body),

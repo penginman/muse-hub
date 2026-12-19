@@ -4,6 +4,8 @@ import RoleGalleryView from '@/components/roles/RoleGalleryView.vue'
 import { readRoleFilters, roleCategoryLabel, writeRoleFilters } from '@/components/roles/roleFilterStore'
 import { getRolePresets } from '@/constants/rolePresets'
 import { setLocale } from '@/i18n'
+import { agentApi } from '@/api/agents'
+import { workspaceApi } from '@/api/workspace'
 
 vi.mock('@/api/role-presets', () => ({
   rolePresetApi: {
@@ -18,6 +20,7 @@ vi.mock('@/api/workspace', () => ({ workspaceApi: { burnPersona: vi.fn() } }))
 describe('角色筛选保活', () => {
   beforeEach(() => {
     sessionStorage.clear()
+    vi.clearAllMocks()
   })
   afterEach(() => setLocale('zh-CN'))
 
@@ -58,6 +61,20 @@ describe('角色筛选保活', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('技术负责人')
     expect(wrapper.text()).not.toContain('Tech Lead')
+    wrapper.unmount()
+  })
+
+  it('烧录人格时传 write_team_rules: true（fork 保留写团队守则）', async () => {
+    vi.mocked(agentApi.update).mockResolvedValue({} as never)
+    vi.mocked(workspaceApi.burnPersona).mockResolvedValue({ agent_id: 7, written_files: [], persona_synced_at: '' })
+    const agent = { id: 7, handle: 'muse-2vmj', display_name: '星火', transport: 'muse_direct' }
+    const wrapper = mount(RoleGalleryView, { props: { agents: [agent] as never } })
+    await flushPromises()
+    await wrapper.find('button[aria-label="烧录设置"]').trigger('click')
+    await wrapper.find('input[type="checkbox"]').setValue(true)
+    await wrapper.find('[data-testid="apply-preset"]').trigger('click')
+    await flushPromises()
+    expect(workspaceApi.burnPersona).toHaveBeenCalledWith(7, expect.objectContaining({ write_team_rules: true }))
     wrapper.unmount()
   })
 })
