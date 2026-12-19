@@ -3,11 +3,33 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 ENV_FILE = BACKEND_DIR / ".env"
+
+# Publicly known placeholder / default secret values shipped in example
+# files and docs. In production these are equivalent to no secret at all
+# (jwt_secret also derives the Fernet key for stored credentials), so
+# startup refuses them instead of silently running forgeable.
+_PLACEHOLDER_MARKERS = (
+    "replace", "please-change", "change-me", "change_me", "change-this",
+    "placeholder", "example", "your-", "your_", "todo", "xxxx",
+    "default-secret", "dev-secret", "test-secret", "insecure",
+)
+_WEAK_SECRETS = {
+    "secret", "jwt-secret", "super-secret", "secret-key", "muse-hub-secret",
+    "admin", "admin123", "admin1234", "password", "password123",
+    "12345678", "87654321", "123456789", "letmein123", "changeme",
+}
+
+
+def _looks_like_placeholder(value: str) -> bool:
+    """True for example/default secret values that must never run live."""
+    lowered = (value or "").strip().lower()
+    return lowered in _WEAK_SECRETS or any(
+        marker in lowered for marker in _PLACEHOLDER_MARKERS)
 
 
 class Settings(BaseSettings):
@@ -78,6 +100,25 @@ class Settings(BaseSettings):
     muse_default_proxy: str = ""
     static_dir: str = "../frontend/dist"
     novnc_dir: str = "/usr/share/novnc"
+
+    @model_validator(mode="after")
+    def _reject_placeholder_secrets_in_production(self) -> "Settings":
+        """Refuse to start production on example/default secrets."""
+        if self.environment.strip().lower() not in ("production", "prod"):
+            return self
+        bad = [
+            name for name, value in (
+                ("JWT_SECRET", self.jwt_secret),
+                ("ADMIN_PASSWORD", self.admin_password),
+            ) if _looks_like_placeholder(value)
+        ]
+        if self.jwt_secret == self.admin_password:
+            bad.append("JWT_SECRET/ADMIN_PASSWORD 不能相同")
+        if bad:
+            raise ValueError(
+                "生产环境拒绝使用占位/默认密钥启动，请设置强随机值："
+                + ", ".join(bad))
+        return self
 
 
 @lru_cache(maxsize=1)

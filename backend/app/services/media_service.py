@@ -15,7 +15,7 @@ MAX_VM_VIDEO_BYTES = 150 * 1024 * 1024
 FILE_ID_RE = re.compile(r"^[a-f0-9]{32}\.[a-z0-9]{2,5}$")
 ALLOWED_TYPES = {
     "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
-    "webp": "image/webp", "gif": "image/gif",
+    "webp": "image/webp", "gif": "image/gif", "svg": "image/svg+xml",
     "mp4": "video/mp4", "webm": "video/webm", "mov": "video/quicktime",
     "mp3": "audio/mpeg", "wav": "audio/wav", "m4a": "audio/mp4", "ogg": "audio/ogg",
     "pdf": "application/pdf",
@@ -30,7 +30,15 @@ ALLOWED_TYPES = {
 IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "webp", "gif"}
 VIDEO_EXTENSIONS = {"mp4", "webm", "mov"}
 AUDIO_EXTENSIONS = {"mp3", "wav", "m4a", "ogg"}
+# SVG is scriptable XML: it may be stored, but is never inline-safe and
+# never counts as an avatar image; serving always forces attachment.
 INLINE_SAFE_EXTENSIONS = IMAGE_EXTENSIONS | VIDEO_EXTENSIONS | AUDIO_EXTENSIONS | {"pdf", "txt", "md", "csv", "json"}
+
+
+def mime_for_extension(ext: str) -> str:
+    """Map an extension to its MIME type; client claims are never used."""
+    clean = (ext or "").lower().lstrip(".")
+    return ALLOWED_TYPES.get(clean) or mimetypes.guess_type(f"file.{clean}")[0] or "application/octet-stream"
 
 
 def kind_for_extension(ext: str) -> str:
@@ -74,7 +82,9 @@ def _read_metadata(file_id: str, path: Path) -> dict:
         "file_id": file_id,
         "url": f"/api/media/{file_id}",
         "filename": str(raw.get("filename") or file_id),
-        "mime": str(raw.get("mime") or mimetypes.guess_type(file_id)[0] or "application/octet-stream"),
+        # Ignore any sidecar MIME: older uploads stored the client-claimed
+        # type, which let a .png be served as text/html. Extension wins.
+        "mime": mime_for_extension(ext),
         "kind": kind_for_extension(ext),
         "size": int(raw.get("size") or path.stat().st_size),
     }
@@ -82,6 +92,7 @@ def _read_metadata(file_id: str, path: Path) -> dict:
 
 MIME_TO_EXT = {
     "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif",
+    "image/svg+xml": "svg",
     "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov",
     "audio/mpeg": "mp3", "audio/wav": "wav", "audio/x-wav": "wav", "audio/mp4": "m4a", "audio/ogg": "ogg",
     "application/pdf": "pdf", "text/plain": "txt", "text/markdown": "md",
@@ -110,10 +121,11 @@ def save_bytes(
     path.write_bytes(data)
     base_name = Path(filename).name[:250] if filename else ""
     display_name = base_name if _extension(base_name) else f"{base_name or 'file'}.{extension}"
-    resolved_mime = ALLOWED_TYPES[extension] if (not content_type or content_type == "application/octet-stream") else content_type
+    # MIME always comes from the stored extension, never the client:
+    # trusting content_type let uploads be served as text/html inline.
     metadata = {
         "filename": display_name,
-        "mime": resolved_mime,
+        "mime": ALLOWED_TYPES[extension],
         "size": len(data),
     }
     _write_metadata(path, metadata)

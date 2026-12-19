@@ -66,6 +66,52 @@ def _prune_bucket(store: dict[str, list[float]], key: str, now: float) -> list[f
     return recent
 
 
+_PROXY_NETWORKS = tuple(ipaddress.ip_network(cidr) for cidr in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
+
+
+def _is_proxy_hop(host: str) -> bool:
+    """Loopback/RFC1918/ULA hops may be our reverse proxy; nothing else.
+
+    Deliberately narrower than ip.is_private, which also covers
+    documentation and other non-routable ranges.
+    """
+    if host in ("testclient", "localhost"):
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return addr.is_loopback or any(addr in net for net in _PROXY_NETWORKS)
+
+
+def _passwordless_client_is_loopback(request: Request) -> bool:
+    """True only when the effective client is on this machine.
+
+    Behind the reverse proxy every peer looks local, so a forwarded
+    public client must still be refused; conversely a spoofed
+    X-Forwarded-For from a non-loopback peer must not fake locality,
+    so an all-trusted forwarded chain falls back to the peer itself.
+    """
+    peer = request.client.host if request.client else "unknown"
+    if not _is_proxy_hop(peer):
+        effective = peer
+    else:
+        raw = request.headers.get("x-forwarded-for", "")
+        hops = [item.strip() for item in raw.split(",") if item.strip()]
+        effective = peer
+        for hop in reversed(hops):
+            if not _is_proxy_hop(hop):
+                effective = hop
+                break
+    if effective in ("testclient", "localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(effective).is_loopback
+    except ValueError:
+        return False
+
+
 def _check_login_rate(ip: str, username: str = "") -> None:
     now = time.monotonic()
     ip_recent = _prune_bucket(_login_failures, ip, now)
@@ -76,16 +122,19 @@ def _check_login_rate(ip: str, username: str = "") -> None:
 
 
 @router.get("/login-options", response_model=Data[LoginOptionsOut])
-def login_options() -> dict:
-    """Report whether the operator has enabled passwordless admin login."""
-    return {"data": LoginOptionsOut(passwordless=settings.enable_passwordless_login)}
+def login_options(request: Request) -> dict:
+    """Report passwordless login only where it would actually be allowed."""
+    allowed = settings.enable_passwordless_login and _passwordless_client_is_loopback(request)
+    return {"data": LoginOptionsOut(passwordless=allowed)}
 
 
 @router.post("/passwordless-login", response_model=Data[LoginData])
-def passwordless_login(db: Session = Depends(get_db)) -> dict:
-    """Issue the configured admin token without a password when explicitly enabled."""
+def passwordless_login(request: Request, db: Session = Depends(get_db)) -> dict:
+    """Issue the admin token without a password, loopback clients only."""
     if not settings.enable_passwordless_login:
         raise ForbiddenError("免密登录未开启")
+    if not _passwordless_client_is_loopback(request):
+        raise ForbiddenError("免密登录仅限本机访问")
     user = db.scalar(select(User).where(User.username == settings.admin_username))
     if user is None:
         raise UnauthorizedError("管理员账号不存在")
@@ -122,8 +171,12 @@ class TicketRequest(BaseModel):
 @router.post("/ticket", response_model=Data[dict])
 def create_ticket(payload: TicketRequest, current_user: User = Depends(get_current_user)) -> dict:
     """Issue a short-lived scoped ticket so URLs never carry long-lived admin JWTs."""
-    ticket = ticket_service.issue_ticket(current_user.id, current_user.role, payload.purpose)
-    return {"data": {"ticket": ticket, "purpose": payload.purpose, "expires_in_seconds": int(ticket_service.DEFAULT_TTL_SECONDS)}}
+    ttl = (ticket_service.DOWNLOAD_TTL_SECONDS if payload.purpose == "download"
+           else ticket_service.DEFAULT_TTL_SECONDS)
+    ticket = ticket_service.issue_ticket(
+        current_user.id, current_user.role, payload.purpose, ttl_seconds=ttl)
+    return {"data": {"ticket": ticket, "purpose": payload.purpose,
+                     "expires_in_seconds": int(ttl)}}
 
 
 @router.get("/me", response_model=Data[UserOut])

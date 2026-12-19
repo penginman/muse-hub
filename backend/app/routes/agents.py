@@ -2,7 +2,6 @@
 
 import asyncio
 import inspect
-import mimetypes
 import re
 from types import SimpleNamespace
 from urllib.parse import quote
@@ -340,11 +339,13 @@ def get_custom_avatar(agent_id: int, db: Session = Depends(get_db)):
     if not agent.custom_avatar_file_id:
         raise NotFoundError("该智能体没有自定义头像")
     path, metadata = media_service.get_file_path(agent.custom_avatar_file_id)
-    return FileResponse(
-        path, media_type=metadata["mime"],
-        headers={"X-Content-Type-Options": "nosniff",
-                 "Cache-Control": "private, max-age=3600"},
-    )
+    headers = {"X-Content-Type-Options": "nosniff",
+               "Cache-Control": "private, max-age=3600"}
+    if path.suffix.lower() == ".svg":
+        # Legacy SVG avatar: scriptable XML is never served inline.
+        return FileResponse(path, media_type=metadata["mime"],
+                            filename=metadata["filename"], headers=headers)
+    return FileResponse(path, media_type=metadata["mime"], headers=headers)
 
 
 @router.post("/{agent_id}/hub-avatar", response_model=Data[dict])
@@ -473,9 +474,15 @@ def download_vm_file(
 
     _media_user(token, credentials, db, ticket=ticket)
     data, filename = workspace_service.download_vm_file(db, agent_id, path)
-    media_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    media_type = media_service.mime_for_extension(extension)
     encoded = quote(filename)
-    inline = media_type.split("/", 1)[0] in ("image", "video", "audio")
+    # Inline only for raster image/video/audio; SVG/HTML/XML/text
+    # downloads force attachment, as before.
+    inline = extension in (
+        media_service.IMAGE_EXTENSIONS
+        | media_service.VIDEO_EXTENSIONS
+        | media_service.AUDIO_EXTENSIONS)
     if request.query_params.get("download") == "1":
         inline = False
     disposition = "inline" if inline else "attachment"

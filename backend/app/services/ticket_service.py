@@ -8,6 +8,7 @@ _LOCK = threading.Lock()
 _TICKETS: dict[str, tuple[int, str, str, float]] = {}
 _MAX_TICKETS = 512
 DEFAULT_TTL_SECONDS = 60.0
+DOWNLOAD_TTL_SECONDS = 300.0
 
 
 def _prune_locked(now: float) -> None:

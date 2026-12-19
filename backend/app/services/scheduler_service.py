@@ -5,12 +5,13 @@ import json
 import logging
 import re
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal
-from app.core.exceptions import AppError, NotFoundError
+from app.core.exceptions import AppError, ConflictError, NotFoundError
 from app.models import Agent, AgentRun, ChannelMember, Message, ScheduledJob
 from app.models.base import utcnow
 from app.realtime.hub import manager
@@ -30,12 +31,23 @@ def _as_utc(value: datetime | None) -> datetime | None:
 
 
 def _tzinfo(name: str):
-    """Resolve the supported fixed-offset timezones without tzdata."""
-    mapping = {
-        "Asia/Shanghai": 8, "Asia/Tokyo": 9, "Asia/Singapore": 8,
-        "UTC": 0, "Etc/UTC": 0, "Europe/London": 0, "America/New_York": -5,
-    }
-    return timezone(timedelta(hours=mapping.get(name, 8)))
+    """Resolve an IANA timezone with real DST rules via zoneinfo.
+
+    Unknown names fall back to Asia/Shanghai so one legacy row cannot
+    crash the scheduler loop; create/update validation rejects them.
+    """
+    try:
+        return ZoneInfo((name or "Asia/Shanghai").strip())
+    except (ZoneInfoNotFoundError, ValueError):
+        return ZoneInfo("Asia/Shanghai")
+
+
+def _validate_timezone(name: str) -> None:
+    """Reject timezone names zoneinfo cannot resolve."""
+    try:
+        ZoneInfo((name or "").strip())
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise AppError(f"未知时区：{name}") from exc
 
 
 def _parse_daily(value: str | None) -> tuple[int, int]:
@@ -73,6 +85,7 @@ def _validate_schedule(job: ScheduledJob) -> None:
         raise AppError("interval_seconds 不能小于 10")
     if job.schedule_type == "daily":
         _parse_daily(job.daily_time)
+    _validate_timezone(job.timezone)
 
 
 def job_to_dict(job: ScheduledJob) -> dict:
@@ -227,8 +240,38 @@ def _agent_message(db: Session, job: ScheduledJob, channel) -> tuple[Message, di
     return message, result
 
 
+CLAIM_LEASE_SECONDS = 300
+
+
+def _claim_job(db: Session, job_id: int, now: datetime, *, due_only: bool) -> bool:
+    """Atomically claim one job so concurrent loops cannot double-fire.
+
+    The conditional UPDATE is the claim: exactly one caller moves
+    claimed_until into the future; everyone else sees rowcount 0.
+    A crashed claim expires after the lease and the job fires again.
+    """
+    conditions = [
+        ScheduledJob.id == job_id,
+        or_(ScheduledJob.claimed_until.is_(None),
+            ScheduledJob.claimed_until <= now),
+    ]
+    if due_only:
+        conditions += [
+            ScheduledJob.enabled.is_(True),
+            ScheduledJob.next_run_at.is_not(None),
+            ScheduledJob.next_run_at <= now,
+        ]
+    result = db.execute(
+        update(ScheduledJob).where(*conditions)
+        .values(claimed_until=now + timedelta(seconds=CLAIM_LEASE_SECONDS))
+    )
+    db.commit()
+    return bool(result.rowcount)
+
+
 def _reschedule_after_run(job: ScheduledJob, now: datetime, status: str) -> None:
     """Advance the schedule after one execution."""
+    job.claimed_until = None
     job.last_run_at = now
     job.last_status = status
     if status == "ok":
@@ -258,6 +301,7 @@ def _mark_error(db: Session, job_id: int, now: datetime, error: BaseException) -
     job = db.get(ScheduledJob, job_id)
     if job is None:
         return
+    job.claimed_until = None
     job.last_run_at = now
     job.last_status = "error"
     job.last_error = _safe_error_summary(error)
@@ -275,6 +319,9 @@ def run_job_now_with_payload(db: Session, job_id: int) -> tuple[dict, dict]:
     """Execute a scheduled job immediately and return (job_dict, broadcast_payload)."""
     job = _load_job(db, job_id)
     now = utcnow()
+    if not _claim_job(db, job_id, now, due_only=False):
+        raise ConflictError("定时任务正在执行中，请稍后再试")
+    db.refresh(job)
     try:
         message, result = _execute_job(db, job, now)
         payload = _result_payload(db, job, message, result)
@@ -311,11 +358,10 @@ def execute_job_by_id(job_id: int) -> dict | None:
     """Load and execute one due job in its own session."""
     now = utcnow()
     with SessionLocal() as db:
-        job = db.get(ScheduledJob, job_id)
-        if job is None or not job.enabled:
+        if not _claim_job(db, job_id, now, due_only=True):
             return None
-        due = _as_utc(job.next_run_at)
-        if due is None or due > now:
+        job = db.get(ScheduledJob, job_id)
+        if job is None:
             return None
         try:
             message, result = _execute_job(db, job, now)
