@@ -65,9 +65,14 @@ def _member_channel(db: Session, channel_id: int, agent: Agent) -> Channel:
 async def create_ticket(
     payload: TicketCreateIn,
     authorization: str | None = Header(default=None),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
 ) -> dict:
-    """Supervisor creates a ticket; card + queued run like the marker path."""
+    """Supervisor creates a ticket; card + queued run like the marker path.
+
+    Retries carrying the same Idempotency-Key return the original
+    ticket (created=false) instead of queueing duplicate work.
+    """
     agent = _auth(db, authorization, "tickets.create")
     channel = _member_channel(db, payload.channel_id, agent)
     if not tickets._is_ticket_supervisor(db, channel, agent):
@@ -79,10 +84,12 @@ async def create_ticket(
     task, card, run, created = tickets.create_ticket(
         db, channel, title=payload.title, detail=payload.detail,
         assignee=assignee, created_by=f"agent:{agent.handle}",
-        sender_type="agent", sender_id=agent.id, sender_name=agent.handle)
-    await bridge_service.broadcast_message_result(
-        db, card, {"ticket_updates": [tickets.ticket_to_dict(db, task)],
-                   "ticket_run_ids": [run.id]})
+        sender_type="agent", sender_id=agent.id, sender_name=agent.handle,
+        idempotency_key=idempotency_key)
+    if created:
+        await bridge_service.broadcast_message_result(
+            db, card, {"ticket_updates": [tickets.ticket_to_dict(db, task)],
+                       "ticket_run_ids": [run.id]})
     return {"data": {**tickets.ticket_to_dict(db, task), "created": created}}
 
 
@@ -111,6 +118,10 @@ async def complete_ticket(
         raise NotFoundError("任务单不存在")
     if task.assignee_agent_id != agent.id:
         raise ForbiddenError("只能回写自己的任务单")
+    if task.status not in ("pending", "running"):
+        # Never report success for a completion that cannot take effect.
+        raise ConflictError(
+            f"任务单当前状态 {task.status}，不在可完成状态")
     channel = channel_service.get_channel(db, task.channel_id)
     message = Message(
         channel_id=channel.id, sender_type="agent", sender_id=agent.id,
@@ -128,6 +139,13 @@ async def complete_ticket(
         "ticket_run_ids": outcome["run_ids"],
         "ticket_feedback_message_ids": outcome["feedback_message_ids"],
     })
+    if not any(item.get("id") == ticket_id for item in outcome["updated"]):
+        # Lost a race / validation inside _complete_ticket: the ticket
+        # did not move, so the API must not claim success.
+        db.expire_all()
+        current = tickets.get_ticket(db, channel.id, ticket_id)
+        raise ConflictError(
+            f"任务单当前状态 {current.status}，完成回写未生效")
     return {"data": tickets.ticket_to_dict(db, tickets.get_ticket(
         db, channel.id, ticket_id))}
 
@@ -169,10 +187,11 @@ async def upload_avatar(
 ) -> dict:
     """Upload own avatar image; identity is token-bound, own only."""
     agent = _auth(db, authorization, "avatar.upload")
-    data = await file.read()
+    # Bounded read: never pull an unbounded upload into memory.
+    data = await file.read(media_service.MAX_UPLOAD_BYTES + 1)
     saved = media_service.save_bytes(
         data, file.filename or "avatar.png", file.content_type or "")
-    if not str(saved.get("mime", "")).startswith("image/"):
+    if saved.get("kind") != "image":
         raise ConflictError("头像必须是图片文件")
     result = agent_avatar_service.set_avatar(db, agent, saved["file_id"])
     await bridge_service.broadcast_agent_updated(db, agent)

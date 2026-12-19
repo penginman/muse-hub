@@ -31,6 +31,7 @@ import logging
 import re
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, NotFoundError
@@ -150,11 +151,32 @@ def _member_agent(db: Session, channel: Channel, agent: Agent) -> bool:
     )) is not None
 
 
+def _existing_ticket_parts(db: Session, existing: Task):
+    """Return (task, card, run, False) for a deduped ticket."""
+    card = db.get(Message, _card_message_id(db, existing.id))
+    run = db.scalar(select(AgentRun).where(
+        AgentRun.task_id == existing.id
+    ).order_by(AgentRun.id.desc()))
+    return existing, card, run, False
+
+
+def _idempotent_existing(db: Session, channel: Channel, created_by: str,
+                         key: str | None) -> Task | None:
+    """Find the ticket a previous Idempotency-Key already created."""
+    if key is None:
+        return None
+    return db.scalar(select(Task).where(
+        Task.channel_id == channel.id,
+        Task.created_by == created_by[:64],
+        Task.idempotency_key == key,
+    ))
+
+
 def create_ticket(
     db: Session, channel: Channel, *, title: str, detail: str, assignee: Agent,
     created_by: str, source_message_id: int | None = None,
     sender_type: str = "human", sender_id: int | None = None,
-    sender_name: str = "admin",
+    sender_name: str = "admin", idempotency_key: str | None = None,
 ) -> tuple[Task, Message, AgentRun, bool]:
     """Create one ticket, publish its @assignee card and queue the task run."""
     title = title.strip()[:200]
@@ -163,6 +185,12 @@ def create_ticket(
         raise ConflictError("任务单标题和详情不能为空")
     if not _member_agent(db, channel, assignee):
         raise ConflictError(f"负责人 @{assignee.handle} 不是本频道成员")
+    key = (idempotency_key or "").strip() or None
+    if key is not None and len(key) > 128:
+        raise ConflictError("Idempotency-Key 不能超过 128 字符")
+    existing = _idempotent_existing(db, channel, created_by, key)
+    if existing is not None:
+        return _existing_ticket_parts(db, existing)
     if source_message_id is not None:
         existing = db.scalar(select(Task).where(
             Task.source_message_id == source_message_id,
@@ -179,19 +207,23 @@ def create_ticket(
                 Task.status.in_(OPEN_RAW_STATUSES),
             ).order_by(Task.id.desc()))
         if existing is not None:
-            card = db.get(Message, _card_message_id(db, existing.id))
-            run = db.scalar(select(AgentRun).where(
-                AgentRun.task_id == existing.id
-            ).order_by(AgentRun.id.desc()))
-            return existing, card, run, False
+            return _existing_ticket_parts(db, existing)
     task = Task(
         channel_id=channel.id, title=title, instruction=detail,
         assignee_agent_id=assignee.id, status="pending", review_mode="human",
         source_message_id=source_message_id, created_by=created_by[:64],
-        current_step="待负责人开始",
+        current_step="待负责人开始", idempotency_key=key,
     )
     db.add(task)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        # Concurrent retry with the same Idempotency-Key won the race.
+        db.rollback()
+        existing = _idempotent_existing(db, channel, created_by, key)
+        if existing is None:
+            raise
+        return _existing_ticket_parts(db, existing)
     task_service.record_event(db, task.id, "ticket_created", created_by, {
         "assignee_agent_id": assignee.id, "source_message_id": source_message_id,
     })

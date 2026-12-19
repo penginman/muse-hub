@@ -84,10 +84,20 @@ def _post_message(client, headers, channel_id, content, **extra):
 
 
 def _general_id(client, admin_headers):
-    data = assert_envelope(
-        client.get("/api/channels", params={"channel_type": "group", "page_size": 100}, headers=admin_headers)
-    )
-    return next(item["id"] for item in data["items"] if item["slug"] == "general")
+    # Channels list newest-first; #general is the oldest, so page through
+    # instead of assuming it still fits on the first page.
+    page = 1
+    while True:
+        data = assert_envelope(client.get(
+            "/api/channels",
+            params={"channel_type": "group", "page": page, "page_size": 100},
+            headers=admin_headers))
+        for item in data["items"]:
+            if item["slug"] == "general":
+                return item["id"]
+        if page * 100 >= data["total"]:
+            raise AssertionError("general channel not found")
+        page += 1
 
 
 def test_handshake_updates_agent_reports_and_broadcasts(client, admin_headers, agent_factory):

@@ -249,7 +249,8 @@ def _create_v11_tables(connection) -> None:
         "run_at DATETIME, interval_seconds INTEGER "
         "CHECK (interval_seconds IS NULL OR interval_seconds >= 10), "
         "daily_time VARCHAR(8), timezone VARCHAR(64) NOT NULL DEFAULT 'Asia/Shanghai', "
-        "enabled BOOLEAN NOT NULL DEFAULT 1, next_run_at DATETIME, last_run_at DATETIME, "
+        "enabled BOOLEAN NOT NULL DEFAULT 1, next_run_at DATETIME, claimed_until DATETIME, "
+        "last_run_at DATETIME, "
         "last_status VARCHAR(8) CHECK (last_status IS NULL OR last_status IN ('ok', 'error')), "
         "last_error TEXT, created_at DATETIME NOT NULL, "
         "FOREIGN KEY(channel_id) REFERENCES channels(id) ON DELETE CASCADE, "
@@ -272,6 +273,7 @@ def _create_v11_tables(connection) -> None:
     ))
     _create_soul_proposals_table(connection)
     _ensure_column(connection, "scheduled_jobs", "last_error", "TEXT")
+    _ensure_column(connection, "scheduled_jobs", "claimed_until", "DATETIME")
     _ensure_column(connection, "scheduled_jobs", "destination_type", "TEXT NOT NULL DEFAULT 'main'")
     _ensure_column(connection, "scheduled_jobs", "destination_channel_id", "INTEGER")
     for statement in (

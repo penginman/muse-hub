@@ -22,6 +22,7 @@ scheduled_jobs_table = Table(
     Column("timezone", String(64), nullable=False, default="Asia/Shanghai"),
     Column("enabled", Boolean, nullable=False, default=True),
     Column("next_run_at", DateTime(timezone=True), nullable=True, index=True),
+    Column("claimed_until", DateTime(timezone=True), nullable=True),
     Column("last_run_at", DateTime(timezone=True), nullable=True),
     Column("last_status", String(8), nullable=True),
     Column("last_error", Text, nullable=True),

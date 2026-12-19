@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -12,7 +12,7 @@ from app.core.config import settings
 from app.core.db import SessionLocal, release_connection
 from app.core.exceptions import AppError, ConflictError, NotFoundError, UnauthorizedError
 from app.core.security import encrypt_secret, generate_agent_token, hash_agent_token
-from app.models import Agent, Channel, ChannelMember
+from app.models import Agent, AgentApiToken, Channel, ChannelMember
 from app.models.base import utcnow
 from app.schemas.agent import AgentCreate, AgentMuseCredentials, AgentUpdate
 from app.services.llm_connectivity_service import normalize_llm_base_url
@@ -336,8 +336,13 @@ async def quota_refresh_loop() -> None:
 
 
 def delete_agent(db: Session, agent_id: int) -> None:
-    """Delete an agent and let FK cascades clean its memberships and runs."""
+    """Delete an agent; FK cascades clean memberships/runs, tokens first.
+
+    agent_api_tokens.agent_id has no ON DELETE CASCADE, so an agent with
+    an API token used to fail deletion with an FK 500.
+    """
     agent = get_agent(db, agent_id)
+    db.execute(delete(AgentApiToken).where(AgentApiToken.agent_id == agent_id))
     db.delete(agent)
     db.commit()
 
