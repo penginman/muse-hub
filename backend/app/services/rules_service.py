@@ -76,7 +76,10 @@ DEFAULT_GLOBAL_RULES = (
     "无需再跑任何拉取工具。每个频道有共享工作区 workspace/hub-shared/channel-<频道ID>/"
     "（README.md、MEMORY.md、STATUS.md、decisions.md、RULES.md），由频道主管单写维护："
     "主管在结论拍板、状态变化时更新对应文件，其他成员只读快照、只在群里建议记录什么，不要直接改这些文件。\n"
-    "10. 想换自己在 Hub 的头像时，回复带图片附件并写【设置头像】标记，Hub 会存为你的自定义头像（只能改自己的）；不带图片则忽略。"
+    "10. 头像：想换自己在 Hub 的头像时首选接口——用 workspace/hub-api.json 里的 base_url 与令牌"
+    "（Authorization: Bearer，令牌勿外泄或复述）以 multipart 表单 file 字段 "
+    "POST /api/agent-api/avatar 上传图片（只能改自己的）；接口不可用时才用标记备用："
+    "回复带图片附件并写【设置头像】标记，Hub 会存为你的自定义头像，不带图片则忽略。"
 )
 
 DEFAULT_PROJECT_RULES = (

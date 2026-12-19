@@ -51,6 +51,11 @@ def test_default_layers_content_and_order():
     assert "@习惯" in global_rules and "@admin" in global_rules
     assert "首选接口" in global_rules and "标记备用" in global_rules
     assert "任务完成 #单号" in global_rules
+    # Avatar rule teaches the API first, marker only as fallback (#28).
+    assert "POST /api/agent-api/avatar" in global_rules
+    assert global_rules.index("POST /api/agent-api/avatar") < global_rules.index(
+        "【设置头像】")
+    assert "接口不可用时才用标记备用" in global_rules
     composed = rules_service.compose_rules(layers)
     assert composed.index("系统底线") < composed.index("全局规则") < composed.index("项目专属规则甲")
     # Baseline is not part of the editable global layer.

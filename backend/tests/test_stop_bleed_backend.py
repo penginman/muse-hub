@@ -4,6 +4,7 @@ scheduler atomic claim + zoneinfo, bounded avatar read."""
 
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -44,6 +45,16 @@ def test_production_refuses_placeholder_secrets():
     Settings(environment="development",
              jwt_secret="replace-with-a-long-random-secret-value",
              admin_password="please-change-this-admin-password")
+
+
+def test_dockerfile_runtime_defaults_to_production():
+    # The image itself (not only compose) must default to production, so
+    # running it directly still gets the placeholder-secret startup guard.
+    dockerfile = (
+        Path(__file__).resolve().parents[2] / "deploy" / "Dockerfile"
+    ).read_text(encoding="utf-8")
+    runtime_stage = dockerfile.split("FROM debian:12-slim", 1)[1]
+    assert "ENVIRONMENT=production" in runtime_stage
 
 
 def _fake_request(peer, forwarded=None):
