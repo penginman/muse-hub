@@ -430,21 +430,104 @@ def _migrate_one_supervisor_per_channel(connection) -> None:
     ))
 
 
+def _migration_baseline_columns(connection) -> None:
+    connection.execute(text(
+        "CREATE TABLE IF NOT EXISTS app_settings ("
+        "key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at DATETIME NOT NULL)"
+    ))
+    _migrate_v2_columns(connection)
+    _migrate_agent_run_columns(connection)
+    _migrate_task_contract_columns(connection)
+
+
+def _migration_v11_tables(connection) -> None:
+    _create_v11_tables(connection)
+    _backfill_session_bindings(connection)
+
+
+# Ordered, append-only schema migrations. Every step must stay
+# idempotent: a legacy database with no schema_version rows runs them
+# all once to establish the baseline, and a step that fails midway is
+# retried on next startup. Never renumber or edit a shipped entry --
+# add the next version instead. Steps taking a connection run inside
+# the recording transaction; steps taking none manage their own
+# connections (table rebuilds) and are recorded right after success.
+MIGRATIONS: tuple[tuple[int, str, object], ...] = (
+    (1, "baseline-v2-columns", _migration_baseline_columns),
+    (2, "v11-tables-and-session-bindings", _migration_v11_tables),
+    (3, "one-supervisor-per-channel", _migrate_one_supervisor_per_channel),
+    (4, "messages-msg-type-check", _migrate_messages_msg_type_check),
+    (5, "unified-state-machine", _migrate_state_machine),
+)
+LATEST_SCHEMA_VERSION = MIGRATIONS[-1][0]
+
+
+def _ensure_schema_version_table(connection) -> None:
+    connection.execute(text(
+        "CREATE TABLE IF NOT EXISTS schema_version ("
+        "version INTEGER PRIMARY KEY, name TEXT NOT NULL, "
+        "applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+    ))
+
+
+def current_schema_version() -> int:
+    """Highest applied schema version; 0 before any migration ran."""
+    with engine.connect() as connection:
+        tables = {str(row[0]) for row in connection.execute(text(
+            "SELECT name FROM sqlite_master WHERE type='table'")).fetchall()}
+        if "schema_version" not in tables:
+            return 0
+        value = connection.execute(
+            text("SELECT MAX(version) FROM schema_version")).scalar()
+        return int(value or 0)
+
+
 def init_db() -> None:
-    """Create every table declared by the ORM models and migrate old databases."""
+    """Create ORM tables, then apply pending schema migrations in order.
+
+    A pre-existing database with pending migrations gets a pre-upgrade
+    snapshot first (backup_service); snapshot failure stops startup
+    instead of migrating without a rollback point. A database newer
+    than this code also stops startup: silently running old code
+    against a newer schema is how data gets corrupted.
+    """
     import app.models  # noqa: F401  (registers all mappers)
 
+    with engine.connect() as connection:
+        preexisting = {str(row[0]) for row in connection.execute(text(
+            "SELECT name FROM sqlite_master WHERE type='table' "
+            "AND name NOT LIKE 'sqlite_%'")).fetchall()}
+    fresh = not preexisting
     Base.metadata.create_all(bind=engine)
     with engine.begin() as connection:
-        connection.execute(text(
-            "CREATE TABLE IF NOT EXISTS app_settings ("
-            "key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at DATETIME NOT NULL)"
-        ))
-        _migrate_v2_columns(connection)
-        _migrate_agent_run_columns(connection)
-        _migrate_task_contract_columns(connection)
-        _create_v11_tables(connection)
-        _backfill_session_bindings(connection)
-        _migrate_one_supervisor_per_channel(connection)
-    _migrate_messages_msg_type_check()
-    _migrate_state_machine()
+        _ensure_schema_version_table(connection)
+        applied = {int(row[0]) for row in connection.execute(
+            text("SELECT version FROM schema_version")).fetchall()}
+    current = max(applied, default=0)
+    if current > LATEST_SCHEMA_VERSION:
+        raise RuntimeError(
+            f"数据库 schema 版本 {current} 高于当前代码支持的 "
+            f"{LATEST_SCHEMA_VERSION}，已停止启动；请升级代码或恢复旧快照。")
+    pending = [m for m in MIGRATIONS if m[0] not in applied]
+    if pending and not fresh:
+        from app.services import backup_service
+
+        backup_service.snapshot_before_schema_migration(
+            current, LATEST_SCHEMA_VERSION)
+    for version, name, step in pending:
+        if step.__code__.co_argcount:  # type: ignore[attr-defined]
+            with engine.begin() as connection:
+                step(connection)  # type: ignore[operator]
+                connection.execute(
+                    text("INSERT INTO schema_version (version, name) "
+                         "VALUES (:v, :n)"), {"v": version, "n": name})
+        else:
+            step()  # type: ignore[operator]
+            with engine.begin() as connection:
+                connection.execute(
+                    text("INSERT INTO schema_version (version, name) "
+                         "VALUES (:v, :n)"), {"v": version, "n": name})
+        from app.core.logging_config import audit
+
+        audit("schema.migration_applied", actor="migration",
+              version=version, migration_name=name)
