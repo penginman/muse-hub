@@ -233,3 +233,26 @@ def test_avatar_upload_bounded_and_rejects_svg(
     svg = client.post("/api/agent-api/avatar", headers=_auth(token), files={
         "file": ("me.svg", b"<svg/>", "image/svg+xml")})
     assert svg.status_code == 409, svg.text
+
+
+def test_download_ticket_ttl_and_vm_export_auth(client, admin_headers, monkeypatch):
+    issued = client.post("/api/auth/ticket", headers=admin_headers,
+                         json={"purpose": "download"})
+    assert issued.status_code == 200, issued.text
+    data = issued.json()["data"]
+    assert data["expires_in_seconds"] == 300
+    from app.routes import workspace_ext
+    from app.services import workspace_ext_service
+
+    async def fake_export(db, agent_id, path):
+        return b"zip-bytes", "folder.zip"
+
+    monkeypatch.setattr(workspace_ext_service, "export_vm_path", fake_export)
+    ok = client.get("/api/agents/1/vm-files/export",
+                    params={"path": "folder", "ticket": data["ticket"]})
+    assert ok.status_code == 200 and ok.content == b"zip-bytes"
+    bad = client.get("/api/agents/1/vm-files/export",
+                     params={"path": "folder", "ticket": "nope"})
+    assert bad.status_code == 401
+    anon = client.get("/api/agents/1/vm-files/export", params={"path": "f"})
+    assert anon.status_code == 401

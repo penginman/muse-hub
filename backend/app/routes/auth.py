@@ -171,8 +171,12 @@ class TicketRequest(BaseModel):
 @router.post("/ticket", response_model=Data[dict])
 def create_ticket(payload: TicketRequest, current_user: User = Depends(get_current_user)) -> dict:
     """Issue a short-lived scoped ticket so URLs never carry long-lived admin JWTs."""
-    ticket = ticket_service.issue_ticket(current_user.id, current_user.role, payload.purpose)
-    return {"data": {"ticket": ticket, "purpose": payload.purpose, "expires_in_seconds": int(ticket_service.DEFAULT_TTL_SECONDS)}}
+    ttl = (ticket_service.DOWNLOAD_TTL_SECONDS if payload.purpose == "download"
+           else ticket_service.DEFAULT_TTL_SECONDS)
+    ticket = ticket_service.issue_ticket(
+        current_user.id, current_user.role, payload.purpose, ttl_seconds=ttl)
+    return {"data": {"ticket": ticket, "purpose": payload.purpose,
+                     "expires_in_seconds": int(ttl)}}
 
 
 @router.get("/me", response_model=Data[UserOut])
