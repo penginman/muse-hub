@@ -14,6 +14,7 @@ const draft = ref('')
 const savedContent = ref('')
 const updatedAt = ref<string | null>(null)
 const updatedBy = ref<string | null>(null)
+const version = ref(0)
 const loading = ref(false)
 const saving = ref(false)
 const loadError = ref('')
@@ -36,6 +37,7 @@ async function load() {
     savedContent.value = rules.content
     updatedAt.value = rules.updatedAt
     updatedBy.value = rules.updatedBy
+    version.value = rules.version
   } catch (err) {
     loadError.value = err instanceof ApiError ? err.message : i18nText('layout.0152')
   } finally {
@@ -47,17 +49,22 @@ async function save() {
   if (!dirty.value || saving.value) return
   saving.value = true
   try {
-    const rules = await rulesApi.saveGlobal(draft.value)
+    const rules = await rulesApi.saveGlobal(draft.value, version.value)
     draft.value = rules.content
     savedContent.value = rules.content
     updatedAt.value = rules.updatedAt
     updatedBy.value = rules.updatedBy
+    version.value = rules.version
     emit('toast', { text: i18nText('layout.0151'), tone: 'success' })
   } catch (err) {
     // Keep the draft untouched on failure: a false "saved" state would hide
     // that the rules never took effect.
     emit('toast', {
-      text: err instanceof ApiError ? err.message : i18nText('layout.0153'),
+      // 409: someone else saved first. Draft stays; refresh to get the new
+      // version, then re-apply.
+      text: err instanceof ApiError && err.status === 409
+        ? i18nText('layout.0160')
+        : err instanceof ApiError ? err.message : i18nText('layout.0153'),
       tone: 'error',
     })
   } finally {

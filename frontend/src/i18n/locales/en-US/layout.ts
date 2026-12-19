@@ -157,5 +157,6 @@ export default {
   "layout.0156": "Discard changes",
   "layout.0157": "{0} characters",
   "layout.0158": "Edit the global rules that apply to every channel…",
-  "layout.0159": "Project rules"
+  "layout.0159": "Project rules",
+  "layout.0160": "Rules were updated elsewhere; your draft is kept. Refresh and re-apply."
 } as const

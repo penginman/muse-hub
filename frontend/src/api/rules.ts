@@ -3,18 +3,17 @@ import { apiRequest } from './client'
 /**
  * Global-rules editor adapter.
  *
- * PROVISIONAL — task #19 waits for the backend contract from task #18.
- * Keep every endpoint/field assumption in this file so aligning with the
- * published contract is a one-file change; do not merge before that check.
- * Assumed shape:
+ * Contract (task #18, aligned):
  *   GET /api/rules/global -> { content, updated_at, updated_by, version }
- *   PUT /api/rules/global { content } -> same
+ *     (unset: content "", version 0)
+ *   PUT /api/rules/global { content, version } -> same shape, version bumped;
+ *     stale version -> 409, caller keeps the draft and prompts a refresh.
  */
 export interface GlobalRules {
   content: string
   updatedAt: string | null
   updatedBy: string | null
-  version: string | null
+  version: number
 }
 
 type Raw = Record<string, unknown>
@@ -30,18 +29,18 @@ export function normalizeGlobalRules(payload: unknown, fallbackContent = ''): Gl
     content: typeof content === 'string' ? content : fallbackContent,
     updatedAt: text(raw.updated_at),
     updatedBy: text(raw.updated_by) ?? text(raw.updated_by_name) ?? text(raw.updated_by_handle),
-    version: text(raw.version) ?? text(raw.fingerprint),
+    version: typeof raw.version === 'number' ? raw.version : 0,
   }
 }
 
 export const rulesApi = {
   getGlobal: async (): Promise<GlobalRules> =>
     normalizeGlobalRules(await apiRequest<unknown>('/api/rules/global')),
-  saveGlobal: async (content: string): Promise<GlobalRules> =>
+  saveGlobal: async (content: string, version: number): Promise<GlobalRules> =>
     normalizeGlobalRules(
       await apiRequest<unknown>('/api/rules/global', {
         method: 'PUT',
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({ content, version }),
       }),
       content,
     ),
