@@ -28,7 +28,7 @@ describe('SchedulerOverviewPanel', () => {
     expect(schedulerOverview).toHaveBeenCalled()
     expect(wrapper.text()).toContain('跨频道队列')
     expect(wrapper.text()).toContain('待派 2')
-    expect(wrapper.text()).toContain('待验收 1')
+    expect(wrapper.text()).toContain('待审查 1')
     expect(wrapper.text()).toContain('发布冲刺')
   })
 

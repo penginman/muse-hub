@@ -56,3 +56,14 @@ describe('FeishuCard credential card', () => {
     expect(wrapper.text()).toContain(t('common.0014'))
   })
 })
+
+describe('FeishuCard task waiting_human label', () => {
+  const baseTask = { id: 29, title: '小项前端', status: 'waiting_human', priority: 'normal', progress: 100, instruction: '', current_step: null }
+  it('auto review shows 待审查, human acceptance keeps 待验收', () => {
+    const auto = shallowMount(FeishuCard, { props: { task: { ...baseTask, review_mode: 'auto' } as never } })
+    expect(auto.text()).toContain('待审查')
+    expect(auto.text()).not.toContain('等待批示')
+    const human = shallowMount(FeishuCard, { props: { task: { ...baseTask, review_mode: 'human' } as never } })
+    expect(human.text()).toContain('待验收')
+  })
+})

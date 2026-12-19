@@ -36,6 +36,16 @@ describe('TaskBoardPanel polish', () => {
     expect(wrapper.text()).not.toContain('urgent')
   })
 
+  it('waiting_human 任务显示待审查，人工验收仍显示待验收，不混真审批', () => {
+    const auto = shallowMount(TaskBoardPanel, { props: { tasks: [makeTask({ id: 1, status: 'waiting_human', review_mode: 'auto' })], agents: [] } })
+    expect(auto.text()).toContain('待审查')
+    expect(auto.text()).not.toContain('待审批')
+    expect(auto.text()).not.toContain('待验收')
+    const human = shallowMount(TaskBoardPanel, { props: { tasks: [makeTask({ id: 2, status: 'waiting_human', review_mode: 'human' })], agents: [] } })
+    expect(human.text()).toContain('待验收')
+    expect(human.text()).not.toContain('待审批')
+  })
+
   it('shows handles and Chinese run/step statuses when expanded', async () => {
     vi.mocked(taskApi.detail).mockResolvedValue({ ...makeTask(), agent_runs: runs() } as never)
     const wrapper = shallowMount(TaskBoardPanel, { props: { tasks: [makeTask()], agents: [makeAgent(1, 'alice'), makeAgent(2, 'bob')] } })
