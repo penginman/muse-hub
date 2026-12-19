@@ -53,6 +53,9 @@ class Settings(BaseSettings):
     jwt_secret: str = Field(min_length=16)
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = Field(default=720, ge=1, le=10080)
+    # Unified per-agent token lifetime; rotation stamps expires_at.
+    # 0 disables expiry. Env: AGENT_TOKEN_TTL_DAYS.
+    agent_token_ttl_days: int = Field(default=90, ge=0, le=3650)
 
     admin_username: str = Field(default="admin", min_length=1, max_length=64)
     admin_password: str = Field(min_length=8, max_length=128)

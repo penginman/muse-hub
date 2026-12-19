@@ -177,13 +177,9 @@ def burn_persona_files(
     agent.persona_synced_at = utcnow()
     db.commit()
     _reindex_after_write(agent)
-    # hubctl is no longer installed or referenced (shared workspace phase 1);
-    # the field stays for API compatibility until the code is deleted.
-    hubctl_installed = False
     return {
         "agent_id": agent.id, "written_files": list(to_write),
         "backups": backups, "persona_synced_at": agent.persona_synced_at,
-        "hubctl_installed": hubctl_installed,
     }
 
 

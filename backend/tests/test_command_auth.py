@@ -20,10 +20,15 @@ from tests.test_task_ticket import _feedback_texts, _post_as, _setup
 
 
 def _grant(agent_id, **permissions):
-    """Issue a token row, then apply explicit whitelist toggles."""
+    """Ensure a token row, then apply explicit whitelist toggles.
+
+    Creation already issues the unified token, so do not rotate here:
+    that would invalidate the creation token the bridge headers use.
+    """
     with SessionLocal() as db:
         agent = db.get(Agent, agent_id)
-        agent_api_service.rotate_token(db, agent)
+        if agent_api_service.get_token_row(db, agent_id) is None:
+            agent_api_service.rotate_token(db, agent)
         if permissions:
             agent_api_service.set_permissions(db, agent, permissions)
 
@@ -190,7 +195,9 @@ def test_revocation_closes_bridge_and_mcp_transports(
             "params": {"name": "post_message", "arguments": {
                 "channel_id": channel["id"], "content": "MCP还在吗"}}}),
     ):
-        assert response.status_code == 403, response.text
+        # The revoked token itself no longer authenticates (401);
+        # service-level calls below still hit the authorize gate.
+        assert response.status_code == 401, response.text
     # Service-level claim/complete are gated too (internal callers that
     # bypass HTTP cannot resurrect a revoked agent).
     with SessionLocal() as db:

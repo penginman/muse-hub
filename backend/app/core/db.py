@@ -119,6 +119,9 @@ def _migrate_v2_columns(connection) -> None:
     _ensure_column(connection, "tasks", "thread_id", "INTEGER")
     _ensure_column(connection, "tasks", "source_message_id", "INTEGER REFERENCES messages(id) ON DELETE SET NULL")
     _ensure_column(connection, "channel_members", "last_read_message_id", "INTEGER NOT NULL DEFAULT 0")
+    # Unified agent token expiry (#37); NULL = legacy row, no deadline
+    # until its next rotation.
+    _ensure_column(connection, "agent_api_tokens", "expires_at", "DATETIME")
 
 
 def _migrate_task_contract_columns(connection) -> None:

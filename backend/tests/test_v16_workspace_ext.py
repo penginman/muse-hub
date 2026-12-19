@@ -1,4 +1,4 @@
-"""Tests for extended VM workspace editing, folders and hubctl health."""
+"""Tests for extended VM workspace editing and folders."""
 
 import contextlib
 import json
@@ -207,70 +207,6 @@ def test_v16_write_saves_text_and_rejects_persona(
     assert len(gateway.calls) == 1
 
 
-def test_v16_hubctl_status_returns_metadata_only(
-    v16_app_client, v16_agent, admin_headers, monkeypatch
-):
-    gateway = V16FakeGateway(
-        json_by_method={"fs.read": {"content": "运行 python your_files/.hub/hubctl.py tasks"}},
-        stat_by_path={
-            fs_ops_ext.HUBCTL_PATH: {"size": 4096, "type": "file", "modified_at": "2026-01-01T00:00:00Z"},
-            "AGENTS.md": {"size": 128, "type": "file"},
-        },
-    )
-    _patch_gateway(monkeypatch, gateway)
-    response = v16_app_client.get(
-        f"/api/agents/{v16_agent['id']}/hubctl-status", headers=admin_headers
-    )
-    assert response.status_code == 200, response.text
-    data = response.json()["data"]
-    assert data["installed"] is True
-    assert data["hubctl_size"] == 4096
-    assert data["agents_md_has_hubctl"] is True
-    assert data["hubctl_updated_at"] == "2026-01-01T00:00:00Z"
-    assert set(data) == {
-        "agent_id", "installed", "hubctl_size", "hubctl_updated_at",
-        "agents_md_exists", "agents_md_has_hubctl",
-    }
-    lowered = json.dumps(data, ensure_ascii=False).lower()
-    assert "token" not in lowered and "secret" not in lowered and "config.json" not in lowered
-
-
-def test_v16_hubctl_status_reports_missing_install(
-    v16_app_client, v16_agent, admin_headers, monkeypatch
-):
-    gateway = V16FakeGateway()
-    _patch_gateway(monkeypatch, gateway)
-    response = v16_app_client.get(
-        f"/api/agents/{v16_agent['id']}/hubctl-status", headers=admin_headers
-    )
-    assert response.status_code == 200, response.text
-    data = response.json()["data"]
-    assert data["installed"] is False
-    assert data["hubctl_size"] == 0
-    assert data["agents_md_exists"] is False
-
-
-def test_v16_hubctl_repair_reinstalls_and_refreshes_hint(
-    v16_app_client, v16_agent, admin_headers, monkeypatch
-):
-    gateway = V16FakeGateway(stat_by_path={fs_ops_ext.HUBCTL_PATH: {"size": 2048, "type": "file"}})
-    _patch_gateway(monkeypatch, gateway)
-    monkeypatch.setattr(
-        workspace_ext_service.hubctl_service,
-        "install_hubctl_to_vm",
-        lambda _agent: {"installed": True, "hubctl_path": "your_files/.hub/hubctl.py"},
-    )
-    monkeypatch.setattr(workspace_ext_service, "ensure_agents_md_hint", lambda _agent: True)
-    response = v16_app_client.post(
-        f"/api/agents/{v16_agent['id']}/hubctl-repair", headers=admin_headers
-    )
-    assert response.status_code == 200, response.text
-    data = response.json()["data"]
-    assert data["installed"] is True
-    assert data["agents_md_updated"] is True
-    assert data["health"]["installed"] is True
-
-
 def test_v16_all_routes_require_admin(v16_app_client, v16_agent, client):
     agent_id = v16_agent["id"]
     cases = [
@@ -278,8 +214,6 @@ def test_v16_all_routes_require_admin(v16_app_client, v16_agent, client):
         ("put", f"/api/agents/{agent_id}/vm-files/write", {"json": {"path": "your_files/a.txt", "content": "x"}}),
         ("post", f"/api/agents/{agent_id}/vm-files/mkdir", {"json": {"path": "your_files/dir"}}),
         ("post", f"/api/agents/{agent_id}/vm-files/rename", {"json": {"src_path": "your_files/a", "dst_path": "your_files/b"}}),
-        ("get", f"/api/agents/{agent_id}/hubctl-status", {}),
-        ("post", f"/api/agents/{agent_id}/hubctl-repair", {}),
     ]
     member_headers = _member_headers(client)
     for method, url, kwargs in cases:
@@ -287,45 +221,6 @@ def test_v16_all_routes_require_admin(v16_app_client, v16_agent, client):
         assert anonymous.status_code == 401, f"{url}: {anonymous.text}"
         forbidden = getattr(v16_app_client, method)(url, headers=member_headers, **kwargs)
         assert forbidden.status_code == 403, f"{url}: {forbidden.text}"
-
-
-def test_v16_agents_md_hint_appends_when_missing(monkeypatch):
-    captured: dict[str, str] = {}
-
-    class FakeClient:
-        MAX_WORKSPACE_FILE_CHARS = 50_000
-
-        @staticmethod
-        def read_workspace_file(_agent, _name):
-            return "# 团队规则\n"
-
-        @staticmethod
-        def write_workspace_file(_agent, _name, content):
-            captured["content"] = content
-
-    monkeypatch.setattr(workspace_ext_service, "muse_direct_client", FakeClient)
-    assert workspace_ext_service.ensure_agents_md_hint(object()) is True
-    assert captured["content"].startswith("# 团队规则")
-    assert "hubctl.py" in captured["content"]
-
-
-def test_v16_agents_md_hint_skips_when_present(monkeypatch):
-    calls = {"write": 0}
-
-    class FakeClient:
-        MAX_WORKSPACE_FILE_CHARS = 50_000
-
-        @staticmethod
-        def read_workspace_file(_agent, _name):
-            return "python your_files/.hub/hubctl.py channels"
-
-        @staticmethod
-        def write_workspace_file(_agent, _name, _content):
-            calls["write"] += 1
-
-    monkeypatch.setattr(workspace_ext_service, "muse_direct_client", FakeClient)
-    assert workspace_ext_service.ensure_agents_md_hint(object()) is False
-    assert calls["write"] == 0
 
 
 def test_v16_export_directory_returns_zip_attachment(

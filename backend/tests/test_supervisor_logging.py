@@ -170,7 +170,9 @@ def test_reviewer_can_review_not_create_or_self_review(
     assert default_permissions(reviewer=True) == {
         "tickets.create": False, "tickets.read": True,
         "tickets.complete": True, "tickets.review": True,
-        "avatar.upload": True, "rules.write": False}
+        "avatar.upload": True, "rules.write": False,
+        "bridge.connect": True, "tasks.claim": True,
+        "tasks.progress": True, "messages.post": True}
     panel = client.get(
         f"/api/agents/{reviewer['id']}/api-access",
         headers=admin_headers).json()["data"]

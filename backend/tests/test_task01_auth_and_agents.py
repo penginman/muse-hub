@@ -104,7 +104,7 @@ def test_auth_me_returns_current_user(client, admin_headers):
 
 def test_create_agent_returns_plaintext_token_once(client, admin_headers, agent_factory):
     created = agent_factory(handle=f"scout-{uuid.uuid4().hex[:6]}")
-    assert created["agent_token"].startswith("muse_")
+    assert created["agent_token"].startswith("hubagt_")
     assert created["agent_token"] in created["bootstrap_snippet"]
     assert created["status"] == "pending_handshake"
     assert created["capabilities"] == ["chat", "coding"]
@@ -199,7 +199,7 @@ def test_rotate_token_replaces_stored_hash(client, admin_headers, agent_factory)
     assert response.status_code == 200
     data = assert_envelope(response)
     new_token = data["agent_token"]
-    assert new_token.startswith("muse_")
+    assert new_token.startswith("hubagt_")
     assert new_token != created["agent_token"]
     assert "token_hash" not in response.text
     with SessionLocal() as db:

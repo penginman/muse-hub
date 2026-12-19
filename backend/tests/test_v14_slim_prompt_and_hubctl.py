@@ -1,15 +1,12 @@
-"""Tests for the slim synced prompt path and stdlib hubctl client."""
+"""Tests for the slim synced prompt path (hubctl deleted in #37)."""
 
-import json
-import subprocess
-import sys
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
 
 from app.core.config import settings
-from app.services import hubctl_service, workspace_service
+from app.services import workspace_service
 from app.services.muse_direct_runner import DEFAULT_TEAM_RULES
 from app.services.muse_direct_runtime import prompting
 
@@ -137,55 +134,6 @@ def test_unsynced_prompt_keeps_full_role_rules_and_history():
     assert "【期间队友新消息】" in prompt and "队友刚才说了重要结论" in prompt
 
 
-@pytest.mark.parametrize("url", [
-    "http://127.0.0.1:8910", "http://192.168.1.5:8910", "http://10.0.0.2",
-    "http://172.16.3.4", "http://localhost:8910", "ftp://hub.example.com",
-])
-def test_is_public_hub_url_rejects_private_and_non_http(url):
-    assert hubctl_service.is_public_hub_url(url) is False
-
-
-def test_is_public_hub_url_accepts_public_https():
-    assert hubctl_service.is_public_hub_url("https://hub.example.com") is True
-
-
-def test_render_hubctl_script_compiles_and_reads_offline_cache(tmp_path):
-    source = hubctl_service.render_hubctl_script()
-    compile(source, "hubctl.py", "exec")
-    (tmp_path / "cache").mkdir()
-    payload = {"channel_id": 1, "messages": [{"id": 1, "content": "离线消息"}]}
-    (tmp_path / "cache" / "channel_1.json").write_text(
-        json.dumps(payload, ensure_ascii=False), encoding="utf-8"
-    )
-    script = tmp_path / "hubctl.py"
-    script.write_text(source, encoding="utf-8")
-    proc = subprocess.run(
-        [sys.executable, str(script), "unread", "1"],
-        cwd=tmp_path, capture_output=True, text=True, timeout=30,
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert json.loads(proc.stdout)["messages"][0]["content"] == "离线消息"
-
-
-def test_hubctl_offline_unread_returns_increment_after_self(tmp_path):
-    source = hubctl_service.render_hubctl_script()
-    (tmp_path / "cache").mkdir()
-    payload = {"channel_id": 1, "messages": [
-        {"id": 1, "sender_role": "peer", "content": "旧消息"},
-        {"id": 2, "sender_role": "self", "content": "自己发的"},
-        {"id": 3, "sender_role": "peer", "content": "新消息"},
-        {"id": 4, "sender_role": "system", "content": "系统消息"},
-        {"id": 5, "sender_role": "peer", "content": "新消息2"},
-    ]}
-    (tmp_path / "cache" / "channel_1.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    script = tmp_path / "hubctl.py"
-    script.write_text(source, encoding="utf-8")
-    proc = subprocess.run([sys.executable, str(script), "unread", "1"], cwd=tmp_path, capture_output=True, text=True, timeout=30)
-    assert proc.returncode == 0, proc.stderr
-    messages = json.loads(proc.stdout)["messages"]
-    assert [row["content"] for row in messages] == ["新消息", "新消息2"]
-
-
 class _FakeDB:
     def __init__(self):
         self.commits = 0
@@ -194,7 +142,7 @@ class _FakeDB:
         self.commits += 1
 
 
-def test_burn_persona_files_no_longer_installs_hubctl(monkeypatch):
+def test_burn_persona_files_writes_persona_only(monkeypatch):
     agent = _agent()
     db = _FakeDB()
     written = []
@@ -202,35 +150,11 @@ def test_burn_persona_files_no_longer_installs_hubctl(monkeypatch):
         workspace_service.muse_direct_client, "write_workspace_file",
         lambda agent, name, content: written.append(name),
     )
-    monkeypatch.setattr(
-        hubctl_service, "install_hubctl_to_vm",
-        lambda agent: (_ for _ in ()).throw(AssertionError("must not install")),
-    )
     result = workspace_service.burn_persona_files(
         db, agent, "Alice", "worker", "do work",
         backup_before_burn=False,
     )
-    assert result["hubctl_installed"] is False
+    assert "hubctl_installed" not in result
     # Fork divergence: burn-persona still writes AGENTS.md team rules.
     assert set(written) == {"SOUL.md", "IDENTITY.md", "AGENTS.md"}
-    assert db.commits == 1
-
-
-def test_burn_persona_files_survives_hubctl_failure(monkeypatch):
-    agent = _agent()
-    db = _FakeDB()
-    monkeypatch.setattr(
-        workspace_service.muse_direct_client, "write_workspace_file",
-        lambda agent, name, content: None,
-    )
-
-    def boom(agent):
-        raise RuntimeError("hub down")
-
-    monkeypatch.setattr(hubctl_service, "install_hubctl_to_vm", boom)
-    result = workspace_service.burn_persona_files(
-        db, agent, "Alice", "worker", "do work",
-        backup_before_burn=False,
-    )
-    assert result["hubctl_installed"] is False
     assert db.commits == 1

@@ -127,7 +127,7 @@ def test_supervisor_writes_global_rules_member_refused(
                headers=admin_headers, json={"key": "rules.write", "enabled": False})
 
 
-def test_legacy_token_rules_write_backfilled_by_role(
+def test_legacy_token_rules_write_defaults_by_role(
     client, admin_headers, agent_factory, restore_global_rules
 ):
     boss, worker, _channel = _setup(client, admin_headers, agent_factory)
@@ -144,9 +144,11 @@ def test_legacy_token_rules_write_backfilled_by_role(
     assert panel["permissions"]["rules.write"] is True
     assert client.get("/api/agent-api/rules", headers=boss_auth).status_code == 200
     assert client.get("/api/agent-api/rules", headers=worker_auth).status_code == 403
+    # Missing scope stays unstored and follows the role dynamically,
+    # so a later promotion/demotion needs no rotate or toggle.
     with SessionLocal() as db:
         boss_row = agent_api_service.get_token_row(db, boss["id"])
-        assert json.loads(boss_row.permissions_json)["rules.write"] is True
+        assert "rules.write" not in json.loads(boss_row.permissions_json)
 
 
 def test_project_rules_md_supervisor_single_writer(

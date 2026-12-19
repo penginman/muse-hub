@@ -109,16 +109,6 @@ async def rename_vm_path(
     return {"data": result}
 
 
-@router.get("/agents/{agent_id}/hubctl-status", response_model=Data[dict], dependencies=_ADMIN)
-async def get_hubctl_status(agent_id: int, db: Session = Depends(get_db)) -> dict:
-    """返回该虚拟机的 hubctl.py 安装与健康状态（仅元数据）。"""
-    return {"data": await workspace_ext_service.get_hubctl_status(db, agent_id)}
-
-
-@router.post("/agents/{agent_id}/hubctl-repair", response_model=Data[dict], dependencies=_ADMIN)
-async def repair_hubctl(agent_id: int, db: Session = Depends(get_db)) -> dict:
-    """一键重新安装或修复 hubctl.py 与 AGENTS.md 对接说明。"""
-    return {"data": await workspace_ext_service.repair_hubctl(db, agent_id)}
 
 
 __all__ = [

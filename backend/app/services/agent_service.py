@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.db import SessionLocal, release_connection
 from app.core.exceptions import AppError, ConflictError, NotFoundError, UnauthorizedError
-from app.core.security import encrypt_secret, generate_agent_token, hash_agent_token
+from app.core.security import encrypt_secret, hash_agent_token
 from app.models import Agent, AgentApiToken, Channel, ChannelMember
 from app.models.base import utcnow
 from app.schemas.agent import AgentCreate, AgentMuseCredentials, AgentUpdate
@@ -53,10 +53,11 @@ def _validate_proactive_channel(db: Session, agent: Agent, target: str | None, c
 
 
 def create_agent(db: Session, payload: AgentCreate) -> tuple[Agent, str]:
-    """Persist a new agent and return the only plaintext token it will ever see."""
+    """Persist a new agent with its unified token; plaintext shown once."""
+    from app.services import agent_api_service
+
     if db.scalar(select(Agent.id).where(Agent.handle == payload.handle)) is not None:
         raise ConflictError(f"handle @{payload.handle} 已被占用")
-    token = generate_agent_token()
     data = payload.model_dump()
     capabilities = data.pop("capabilities")
     muse_cookie = data.pop("muse_cookie", None)
@@ -70,11 +71,13 @@ def create_agent(db: Session, payload: AgentCreate) -> tuple[Agent, str]:
         **data,
         status=_initial_status(payload.transport, bool(muse_cookie)),
         capabilities_json=json.dumps(capabilities, ensure_ascii=False),
-        token_hash=hash_agent_token(token),
+        # Placeholder until stage_token stamps the unified token mirror.
+        token_hash=hash_agent_token(f"pending:{payload.handle}"),
     )
     db.add(agent)
     try:
         db.flush()
+        token, _row = agent_api_service.stage_token(db, agent)
         if payload.transport in ("hosted", "muse_direct"):
             general = db.scalar(select(Channel).where(Channel.slug == "general"))
             if general is not None:
@@ -86,6 +89,7 @@ def create_agent(db: Session, payload: AgentCreate) -> tuple[Agent, str]:
         db.rollback()
         raise ConflictError(f"handle @{payload.handle} 已被占用") from exc
     db.refresh(agent)
+    agent_api_service.sync_vm_config(agent, token)
     return agent, token
 
 
@@ -140,15 +144,17 @@ def update_agent(db: Session, agent_id: int, payload: AgentUpdate) -> Agent:
 
 
 def rotate_agent_token(db: Session, agent_id: int) -> tuple[Agent, str]:
-    """Replace the stored hash; external agents must handshake again."""
+    """Rotate the unified token; external agents must handshake again."""
+    from app.services import agent_api_service
+
     agent = get_agent(db, agent_id)
-    token = generate_agent_token()
-    agent.token_hash = hash_agent_token(token)
+    token, _row = agent_api_service.stage_token(db, agent)
     if agent.transport not in ("hosted", "muse_direct"):
         agent.status = "pending_handshake"
         agent.handshaked_at = None
     db.commit()
     db.refresh(agent)
+    agent_api_service.sync_vm_config(agent, token)
     return agent, token
 
 
@@ -390,6 +396,7 @@ def build_bootstrap_prompt(agent: Agent, token: str) -> str:
             "  私聊（DM）：对方消息无需 @，直接处理，并把回复发回同一 DM。",
             "  不要 @ 自己；不要跨频道读取上下文；所有消息必须带 Authorization 头。",
             "【安全】Token 只保存在环境变量 MUSE_AGENT_TOKEN 中，禁止写入日志或提交仓库。",
+            "  同一把 Token 也用于 /api/agent-api/* 任务单接口；Token 有过期时间，过期或被吊销后请管理员轮换。",
             "【直连说明】muse_direct 由 Muse Hub 后台直连 Meta，Cookie 加密存储且绝不通过 API 返回。",
         ]
     )

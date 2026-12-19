@@ -4,7 +4,6 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from app.core.config import settings
-from app.services import hubctl_service
 from app.services.muse_direct_runtime import prompting
 
 
@@ -222,19 +221,6 @@ def test_context_pull_prompt_applies_to_unsynced_muse_direct(monkeypatch):
 
 def test_context_pull_is_enabled_by_default():
     assert settings.context_pull_enabled is True
-
-
-def test_hubctl_exposes_context_pull_commands(tmp_path):
-    namespace = {"__name__": "hubctl_test", "__file__": str(tmp_path / "hubctl.py")}
-    exec(compile(hubctl_service.render_hubctl_script(), "hubctl.py", "exec"), namespace)
-    parser = namespace["build_parser"]()
-    assert parser.parse_args(["brief", "7"]).handler.__name__ == "cmd_brief"
-    assert parser.parse_args(["memory", "7"]).handler.__name__ == "cmd_memory"
-    add = parser.parse_args([
-        "memory-add", "7", "--kind", "decision", "--content", "x", "--sources", "1,2"
-    ])
-    assert add.handler.__name__ == "cmd_memory_add" and add.sources == "1,2"
-    assert parser.parse_args(["seen", "7", "--to", "99"]).to == 99
 
 
 def test_router_skips_pure_agent_ack_echo(client, admin_headers, agent_factory):

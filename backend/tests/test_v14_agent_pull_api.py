@@ -4,7 +4,6 @@ import io
 import uuid
 
 from app.core.db import SessionLocal
-from app.core.security import create_agent_bridge_jwt
 from app.main import app
 from app.models import Agent, Task
 from app.routes.agent_pull import router as agent_pull_router
@@ -92,32 +91,28 @@ def _upload(client, headers, name="pull.txt", data=b"pull-bytes", mime="text/pla
     return _body(response)
 
 
-def _bridge_jwt(agent_id):
-    with SessionLocal() as db:
-        agent = db.get(Agent, agent_id)
-        assert agent is not None and agent.token_hash
-        return create_agent_bridge_jwt(agent.id, agent.token_hash)
-
-
-def test_scoped_jwt_accepts_bound_hash_and_rotation_revokes(client, admin_headers, agent_factory):
+def test_unified_token_authenticates_and_rotation_revokes(client, admin_headers, agent_factory):
     agent = agent_factory()
     channel = _channel(client, admin_headers)
     _add_member(client, admin_headers, channel["id"], agent["id"])
-    token = _bridge_jwt(agent["id"])
+    token = agent["agent_token"]
     headers = {"Authorization": f"Bearer {token}"}
     listed = _body(client.get("/api/agent-bridge/channels", headers=headers))
     assert [item["id"] for item in listed] == [channel["id"]]
     assert client.get("/api/agent-bridge/channels").status_code == 401
-    wrong = create_agent_bridge_jwt(agent["id"], "0" * 64)
-    assert client.get("/api/agent-bridge/channels", headers={"Authorization": f"Bearer {wrong}"}).status_code == 401
+    # Legacy credentials no longer authenticate (#37): neither the raw
+    # muse_ bridge token nor a JWT-shaped bridge token.
+    for legacy in ("muse_" + "x" * 32, "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig"):
+        legacy_headers = {"Authorization": f"Bearer {legacy}"}
+        assert client.get("/api/agent-bridge/channels", headers=legacy_headers).status_code == 401
     rotated = client.post(f"/api/agents/{agent['id']}/rotate-token", headers=admin_headers)
     assert rotated.status_code == 200, rotated.text
     assert client.get("/api/agent-bridge/channels", headers=headers).status_code == 401
 
 
-def test_agent_bridge_jwt_cannot_impersonate_admin(client, agent_factory):
+def test_agent_token_cannot_impersonate_admin(client, agent_factory):
     agent = agent_factory()
-    headers = {"Authorization": f"Bearer {_bridge_jwt(agent['id'])}"}
+    headers = _agent_headers(agent)
     assert client.get("/api/soul-proposals", headers=headers).status_code == 401
     assert client.get("/api/fleet/emails", headers=headers).status_code == 401
 
