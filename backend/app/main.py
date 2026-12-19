@@ -23,7 +23,7 @@ from app.routes import (
     openai_compat, overview, personal_memory, rules, playbooks, role_presets, scheduled_jobs, settings as settings_routes, soul_proposals, tasks,
     vm_screen, ws,
 )
-from app.services import agent_service, backup_service, cloud_login_service, hosted_runner, muse_direct_runner, scheduler_service, task_service
+from app.services import agent_service, attachment_gc_service, backup_service, cloud_login_service, hosted_runner, muse_direct_runner, scheduler_service, task_service
 from app.services.bootstrap import bootstrap_defaults, recover_orphaned_runs
 
 
@@ -56,6 +56,8 @@ async def lifespan(_app: FastAPI):
         ))
     if settings.enable_backup:
         runners.append(asyncio.create_task(backup_service.backup_loop()))
+    if settings.enable_attachment_gc:
+        runners.append(asyncio.create_task(attachment_gc_service.attachment_gc_loop()))
     try:
         yield
     finally:

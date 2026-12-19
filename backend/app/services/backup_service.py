@@ -310,6 +310,39 @@ def snapshot_before_upgrade_if_needed(*, db_file: Path | None = None,
         ) from exc
 
 
+def snapshot_before_schema_migration(current: int, target: int, *,
+                                     db_file: Path | None = None,
+                                     backup_dir: Path | None = None) -> Path | None:
+    """Snapshot before pending schema migrations run (init_db hook).
+
+    Ties the rollback point to the schema transition itself, so a
+    migration shipped without an app-version bump still gets one.
+    Failure raises BackupError: startup must stop visibly rather than
+    migrate with no way back. ENABLE_BACKUP=false proceeds knowingly.
+    """
+    if not settings.enable_backup or current >= target:
+        return None
+    source = db_file if db_file is not None else resolve_db_path()
+    if source is None or not source.is_file():
+        return None
+    directory = backup_dir if backup_dir is not None else resolve_backup_dir(source)
+    try:
+        created = create_snapshot(
+            "preupgrade", db_file=source, backup_dir=directory,
+            version=f"schema{current}-to-{target}")
+        if created is not None:
+            rotate_snapshots(directory)
+            _write_status(directory, True, "preupgrade", created.name, None)
+        return created
+    except BackupError as exc:
+        if directory.is_dir():
+            _write_status(directory, False, "preupgrade", None, str(exc))
+        raise BackupError(
+            f"schema {current}→{target} 迁移前快照失败，已停止启动以免无回滚点迁移：{exc}。"
+            "修复备份目录后重启，或设置 ENABLE_BACKUP=false 跳过。"
+        ) from exc
+
+
 def record_version_marker(*, db_file: Path | None = None,
                           backup_dir: Path | None = None,
                           version: str | None = None) -> None:

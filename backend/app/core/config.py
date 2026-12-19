@@ -72,6 +72,18 @@ class Settings(BaseSettings):
     enable_backup: bool = True
     backup_dir: str = ""
     backup_interval_hours: int = Field(default=24, ge=1, le=720)
+    # Attachment GC: unreferenced uploads are deleted only after a grace
+    # period (a just-uploaded file may not be attached yet). Quota is a
+    # watermark, not a hard cap: 0 = unlimited, otherwise GC reports
+    # warn/over levels so disk growth is visible before it bites.
+    # Env: ENABLE_ATTACHMENT_GC / ATTACHMENT_GC_INTERVAL_HOURS /
+    # ATTACHMENT_GC_GRACE_DAYS / UPLOADS_QUOTA_BYTES /
+    # UPLOADS_QUOTA_WARN_PERCENT.
+    enable_attachment_gc: bool = True
+    attachment_gc_interval_hours: int = Field(default=24, ge=1, le=720)
+    attachment_gc_grace_days: int = Field(default=7, ge=0, le=365)
+    uploads_quota_bytes: int = Field(default=0, ge=0)
+    uploads_quota_warn_percent: int = Field(default=80, ge=1, le=100)
 
     wb2api_base_url: str = "http://127.0.0.1:7863/v1"
     wb2api_api_key: str = ""

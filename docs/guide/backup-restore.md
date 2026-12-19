@@ -121,3 +121,15 @@ docker compose exec muse-hub python -m app.services.backup_service
   换目录等于标记丢失，启动时会多打一份快照，属预期行为。
 - **`ENABLE_BACKUP=false` 后再开启？** 重新开启后的第一次启动会先打一份
   升级前快照（标记缺失按升级处理），之后恢复正常节奏。
+- **schema 版本与迁移快照？** 库内 `schema_version` 表记录已应用的迁移
+  版本；启动时若有待迁移且是已有库，会先打一份
+  `muse-preupgrade-schema<旧>-to-<新>-*.db` 快照再迁移，快照失败则停止
+  启动。库版本高于代码时也停止启动（防旧代码跑新库），此时升级代码或
+  恢复旧快照。无 `schema_version` 的旧库首次启动会全量跑一遍幂等迁移
+  建立基线。
+- **uploads 越来越大？** 附件 GC 默认每日运行：无任何库内引用的附件
+  超过 7 天宽限后删除（`ATTACHMENT_GC_GRACE_DAYS` 可调，
+  `ENABLE_ATTACHMENT_GC=false` 关闭）；被引用的附件永不删。设
+  `UPLOADS_QUOTA_BYTES` 后，GC 报告配额水位（默认 80% warn、100%
+  over），只是预警不硬删。手动预演：
+  `python -m app.services.attachment_gc_service --dry-run`。
