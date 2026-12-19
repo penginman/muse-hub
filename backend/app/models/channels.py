@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, CreatedAtMixin, IdMixin, utcnow
@@ -40,6 +40,12 @@ class ChannelMember(IdMixin, Base):
         CheckConstraint(
             "channel_role IN ('supervisor', 'member', 'reviewer', 'observer')",
             name="ck_channel_members_role",
+        ),
+        # At most one supervisor per channel, enforced in the DB as well
+        # as in supervisor_service.designate_supervisor.
+        Index(
+            "ux_channel_members_one_supervisor", "channel_id", unique=True,
+            sqlite_where=text("channel_role = 'supervisor'"),
         ),
     )
 

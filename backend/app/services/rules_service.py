@@ -20,6 +20,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError, ConflictError
+from app.core.logging_config import audit
 from app.models import Channel, GlobalRules
 from app.models.base import utcnow
 from app.services import shared_workspace_service
@@ -163,6 +164,8 @@ def update_global_rules(
     db.commit()
     row = db.get(GlobalRules, 1)
     db.refresh(row)
+    audit("rules.global_updated", actor=str(updated_by or "unknown"),
+          version=row.version, chars=len(clean))
     return row
 
 

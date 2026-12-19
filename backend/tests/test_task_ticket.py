@@ -318,12 +318,34 @@ def test_malformed_review_and_complete_markers_feedback(
 def test_bare_block_without_marker_creates_for_role_supervisor(
     client, admin_headers, agent_factory
 ):
-    """Marker line stripped in transit + default agent elsewhere: still create."""
+    """One supervisor determination: legacy divergence fails visibly.
+
+    Default agent elsewhere + supervisor role here used to create via a
+    ticket-only union while routing/workspace obeyed the default. Now
+    the marker is refused with a notice naming the one supervisor, and
+    re-designating through the API (which syncs both) restores it.
+    """
     boss, worker, channel = _setup(client, admin_headers, agent_factory)
     with SessionLocal() as db:
-        # Default agent points at the worker; boss is supervisor by role.
+        # Legacy divergence, as stored before designations were synced.
         db.get(Channel, channel["id"]).default_agent_id = worker["id"]
         db.commit()
+    _post_as(boss["id"], channel["id"],
+             f"实测建单：\n\n\n标题：裸块任务\n负责人：@{worker['handle']}\n"
+             "详情：标记行被剥掉也要建单。")
+    with SessionLocal() as db:
+        assert db.scalar(select(Task).where(
+            Task.channel_id == channel["id"])) is None
+        notices = list(db.scalars(select(Message).where(
+            Message.channel_id == channel["id"],
+            Message.sender_type == "system")).all())
+        assert any("只有频道主管" in n.content and worker["handle"] in n.content
+                   for n in notices)
+    # Admin re-designates boss; both designations sync and create works.
+    response = client.patch(
+        f"/api/channels/{channel['id']}",
+        json={"default_agent_id": boss["id"]}, headers=admin_headers)
+    assert response.status_code == 200, response.text
     _post_as(boss["id"], channel["id"],
              f"实测建单：\n\n\n标题：裸块任务\n负责人：@{worker['handle']}\n"
              "详情：标记行被剥掉也要建单。")

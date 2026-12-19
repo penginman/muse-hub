@@ -14,13 +14,17 @@ API_PERMISSIONS = (
 )
 
 
-def default_permissions(supervisor: bool = False) -> dict:
-    """Least privilege: supervisor create/review/rules.write, member complete."""
+def default_permissions(supervisor: bool = False, reviewer: bool = False) -> dict:
+    """Least privilege by channel role.
+
+    Supervisor: create/review/rules.write. Reviewer: review plus complete
+    (their own review tickets), no create, no rules. Member: complete.
+    """
     return {
         "tickets.create": supervisor,
         "tickets.read": True,
         "tickets.complete": not supervisor,
-        "tickets.review": supervisor,
+        "tickets.review": supervisor or reviewer,
         "avatar.upload": True,
         "rules.write": supervisor,
     }

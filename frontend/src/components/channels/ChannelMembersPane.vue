@@ -47,7 +47,7 @@ async function setDefault(value: string) {
         :value="channel?.default_agent_id ?? ''"
         @change="setDefault(($event.target as HTMLSelectElement).value)"
       >
-        <option value="">未设置（按主管角色/总管兜底）</option>
+        <option value="">未设置（按主管角色判定；都没有则无主管）</option>
         <option v-for="m in members" :key="m.agent_id" :value="m.agent_id">
           {{ m.display_name }}（@{{ m.handle }}）
         </option>

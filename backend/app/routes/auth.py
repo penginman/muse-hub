@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.db import get_db
 from app.core.exceptions import AppError, ForbiddenError, UnauthorizedError
+from app.core.logging_config import audit
 from app.core.security import create_access_token, hash_password, verify_password
 from app.models import User
 from app.routes.deps import get_current_user
@@ -138,6 +139,7 @@ def passwordless_login(request: Request, db: Session = Depends(get_db)) -> dict:
     user = db.scalar(select(User).where(User.username == settings.admin_username))
     if user is None:
         raise UnauthorizedError("管理员账号不存在")
+    audit("auth.passwordless_login", actor=user.username)
     token = create_access_token(str(user.id), user.role)
     data = LoginData(access_token=token, user=UserOut.model_validate(user))
     return {"data": data}
@@ -155,10 +157,12 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
         _login_failures[ip].append(now)
         if user_key:
             _user_failures[user_key].append(now)
+        audit("auth.login_failed", actor=user_key or "unknown", client_ip=ip)
         raise UnauthorizedError("用户名或密码错误")
     _login_failures.pop(ip, None)
     if user_key:
         _user_failures.pop(user_key, None)
+    audit("auth.login", actor=user.username, client_ip=ip)
     token = create_access_token(str(user.id), user.role)
     data = LoginData(access_token=token, user=UserOut.model_validate(user))
     return {"data": data}
@@ -193,4 +197,5 @@ def change_password(payload: ChangePasswordRequest, db: Session = Depends(get_db
         raise AppError("旧密码不正确")
     current_user.password_hash = hash_password(payload.new_password)
     db.commit()
+    audit("auth.password_changed", actor=current_user.username)
     return {"data": {"changed": True}}

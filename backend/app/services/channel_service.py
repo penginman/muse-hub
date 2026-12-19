@@ -7,10 +7,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, NotFoundError
+from app.core.logging_config import audit
 from app.models import Agent, AgentRun, Channel, ChannelMember, ContextItem, Message, Task, Thread
 from app.models.base import utcnow
 from app.schemas.channel import ChannelCreate, ChannelUpdate
-from app.services import agent_service
+from app.services import agent_service, supervisor_service
 
 
 def get_channel(db: Session, channel_id: int) -> Channel:
@@ -107,15 +108,30 @@ def update_channel(db: Session, channel_id: int, payload: ChannelUpdate) -> tupl
         cancelled = cancel_queued_runs(db, channel.id, "channel_muted", commit=False)
     if "default_agent_id" in data and data["default_agent_id"] is not None:
         agent_service.get_agent(db, data["default_agent_id"])
-        member = db.scalar(select(ChannelMember.id).where(
+        member = db.scalar(select(ChannelMember).where(
             ChannelMember.channel_id == channel.id,
             ChannelMember.agent_id == data["default_agent_id"],
         ))
         if member is None:
             raise ConflictError("默认主管必须是本频道成员")
+        if member.channel_role == "observer":
+            raise ConflictError("观察者不能当频道主管，请先改其频道角色")
     for field, value in data.items():
-        if value is not None or field == "default_agent_id":
+        if field == "default_agent_id":
+            continue  # synced below, both designations together
+        if value is not None:
             setattr(channel, field, value)
+    if "default_agent_id" in data:
+        if data["default_agent_id"] is None:
+            # Clearing the default leaves a supervisor-role holder as
+            # supervisor via the role tier; it does not demote them.
+            channel.default_agent_id = None
+        else:
+            # One supervisor per channel: setting the default also sets
+            # the supervisor role, demoting the previous holder, so the
+            # two designations can never point at different people.
+            supervisor_service.designate_supervisor(
+                db, channel, data["default_agent_id"])
     db.commit()
     db.refresh(channel)
     return channel, cancelled
@@ -165,8 +181,20 @@ def add_member(db: Session, channel_id: int, agent_id: int, auto_reply: bool = T
         )
     ) is not None:
         raise ConflictError(f"智能体 @{agent.handle} 已在频道中")
-    member = ChannelMember(channel_id=channel_id, agent_id=agent_id, auto_reply=auto_reply, channel_role=channel_role)
+    member = ChannelMember(
+        channel_id=channel_id, agent_id=agent_id, auto_reply=auto_reply,
+        # Insert as member first; designate_supervisor promotes below so
+        # the one-supervisor index never sees two holders mid-write.
+        channel_role="member" if channel_role == "supervisor" else channel_role,
+    )
     db.add(member)
+    db.flush()
+    if channel_role == "supervisor" or (
+        channel.default_agent_id == agent_id and channel_role == "member"
+    ):
+        supervisor_service.designate_supervisor(db, channel, agent_id)
+    audit("channel.member_added", actor="admin", channel_id=channel_id,
+          agent_id=agent_id, channel_role=member.channel_role)
     db.commit()
     db.refresh(member)
     return member
@@ -185,6 +213,8 @@ def remove_member(db: Session, channel_id: int, agent_id: int) -> None:
     channel = get_channel(db, channel_id)
     if channel.default_agent_id == agent_id:
         channel.default_agent_id = None
+    audit("channel.member_removed", actor="admin", channel_id=channel_id,
+          agent_id=agent_id, channel_role=member.channel_role)
     db.delete(member)
     db.commit()
 
@@ -329,8 +359,14 @@ def update_member_auto_reply(
     db: Session, channel_id: int, agent_id: int, auto_reply: bool | None = None,
     channel_role: str | None = None,
 ) -> ChannelMember:
-    """Update one member's auto-reply switch and/or channel role."""
-    get_channel(db, channel_id)
+    """Update one member's auto-reply switch and/or channel role.
+
+    Role writes keep the supervisor designations in sync: promoting to
+    supervisor designates (demoting the previous holder and setting the
+    default), and demoting the default agent clears the default so the
+    demotion actually takes effect.
+    """
+    channel = get_channel(db, channel_id)
     member = db.scalar(
         select(ChannelMember).where(
             ChannelMember.channel_id == channel_id, ChannelMember.agent_id == agent_id
@@ -340,10 +376,19 @@ def update_member_auto_reply(
         raise NotFoundError(f"智能体 {agent_id} 不在频道 {channel_id} 中")
     if auto_reply is not None:
         member.auto_reply = auto_reply
-    if channel_role is not None:
-        member.channel_role = channel_role
-        if channel_role == "observer":
-            member.auto_reply = False
+    if channel_role is not None and channel_role != member.channel_role:
+        previous_role = member.channel_role
+        if channel_role == "supervisor":
+            supervisor_service.designate_supervisor(db, channel, agent_id)
+        else:
+            member.channel_role = channel_role
+            if channel.default_agent_id == agent_id:
+                channel.default_agent_id = None
+            if channel_role == "observer":
+                member.auto_reply = False
+        audit("channel.member_role_changed", actor="admin",
+              channel_id=channel_id, agent_id=agent_id,
+              previous_role=previous_role, channel_role=member.channel_role)
     db.commit()
     db.refresh(member)
     return member
@@ -354,6 +399,8 @@ def delete_channel(db: Session, channel_id: int) -> None:
     channel = get_channel(db, channel_id)
     if channel.slug == "general":
         raise ConflictError("默认频道 #general 禁止删除")
+    audit("channel.deleted", actor="admin", channel_id=channel_id,
+          slug=channel.slug)
     db.delete(channel)
     db.commit()
 
@@ -366,6 +413,8 @@ def clear_messages(db: Session, channel_id: int, keep_pinned_context: bool = Tru
     db.execute(delete(Message).where(Message.channel_id == channel_id))
     if not keep_pinned_context:
         db.execute(delete(ContextItem).where(ContextItem.channel_id == channel_id))
+    audit("channel.messages_cleared", actor="admin", channel_id=channel_id,
+          deleted=deleted, keep_pinned_context=keep_pinned_context)
     db.commit()
     return deleted
 

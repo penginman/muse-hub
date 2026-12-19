@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     environment: str = "development"
     debug: bool = False
     log_level: str = "INFO"
+    # Structured JSON log lines by default; LOG_FORMAT=text for plain text.
+    log_format: str = "json"
 
     jwt_secret: str = Field(min_length=16)
     jwt_algorithm: str = "HS256"

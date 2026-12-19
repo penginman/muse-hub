@@ -309,6 +309,67 @@ def _backfill_session_bindings(connection) -> None:
     ))
 
 
+def _migrate_one_supervisor_per_channel(connection) -> None:
+    """Demote legacy duplicate supervisors, then enforce one per channel.
+
+    The earliest supervisor-role member of each channel keeps the role
+    (matching channel_supervisor()'s tie-break); later duplicates become
+    plain members and the demotion is audit-logged, never silent. Where
+    the legacy default agent and supervisor role point at different
+    people, the role is aligned to the default agent -- the person
+    routing and the shared workspace already obeyed -- so stored state
+    matches the one determination instead of diverging from it.
+    """
+    duplicates = connection.execute(text(
+        "SELECT id, channel_id, agent_id FROM channel_members "
+        "WHERE channel_role = 'supervisor' AND id NOT IN ("
+        "  SELECT MIN(id) FROM channel_members "
+        "  WHERE channel_role = 'supervisor' GROUP BY channel_id)"
+    )).fetchall()
+    for member_id, channel_id, agent_id in duplicates:
+        connection.execute(
+            text("UPDATE channel_members SET channel_role = 'member' "
+                 "WHERE id = :id"),
+            {"id": member_id},
+        )
+        from app.core.logging_config import audit
+
+        audit("channel.supervisor_demoted_duplicate", actor="migration",
+              channel_id=channel_id, agent_id=agent_id)
+    tables = {str(row[0]) for row in connection.execute(text(
+        "SELECT name FROM sqlite_master WHERE type='table'")).fetchall()}
+    if "channels" in tables:
+        divergent = connection.execute(text(
+            "SELECT c.id, c.default_agent_id, m.agent_id FROM channels c "
+            "JOIN channel_members m ON m.channel_id = c.id "
+            "AND m.channel_role = 'supervisor' "
+            "WHERE c.default_agent_id IS NOT NULL "
+            "AND m.agent_id != c.default_agent_id AND EXISTS ("
+            "  SELECT 1 FROM channel_members d WHERE d.channel_id = c.id "
+            "  AND d.agent_id = c.default_agent_id "
+            "  AND d.channel_role != 'observer')"
+        )).fetchall()
+        for channel_id, default_agent_id, role_agent_id in divergent:
+            connection.execute(text(
+                "UPDATE channel_members SET channel_role = 'member' "
+                "WHERE channel_id = :ch AND channel_role = 'supervisor'"),
+                {"ch": channel_id})
+            connection.execute(text(
+                "UPDATE channel_members SET channel_role = 'supervisor' "
+                "WHERE channel_id = :ch AND agent_id = :agent"),
+                {"ch": channel_id, "agent": default_agent_id})
+            from app.core.logging_config import audit
+
+            audit("channel.supervisor_aligned_to_default", actor="migration",
+                  channel_id=channel_id,
+                  supervisor_agent_id=default_agent_id,
+                  previous_supervisor_agent_id=role_agent_id)
+    connection.execute(text(
+        "CREATE UNIQUE INDEX IF NOT EXISTS ux_channel_members_one_supervisor "
+        "ON channel_members (channel_id) WHERE channel_role = 'supervisor'"
+    ))
+
+
 def init_db() -> None:
     """Create every table declared by the ORM models and migrate old databases."""
     import app.models  # noqa: F401  (registers all mappers)
@@ -324,5 +385,6 @@ def init_db() -> None:
         _migrate_task_contract_columns(connection)
         _create_v11_tables(connection)
         _backfill_session_bindings(connection)
+        _migrate_one_supervisor_per_channel(connection)
     _migrate_messages_msg_type_check()
     _migrate_agent_runs_status_check()

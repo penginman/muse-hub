@@ -14,6 +14,13 @@ _POLLING_PATH_RE = re.compile(
 )
 
 
+def is_polling_request(method: str, path: str, status: int) -> bool:
+    """True for successful polling GETs that stay out of the access log."""
+    if method != "GET" or status >= 400:
+        return False
+    return _POLLING_PATH_RE.match(str(path).split("?", 1)[0]) is not None
+
+
 class PollingAccessLogFilter(logging.Filter):
     """Drop 2xx/3xx GET access logs for polling endpoints; keep the rest.
 
@@ -27,10 +34,9 @@ class PollingAccessLogFilter(logging.Filter):
         if not isinstance(args, tuple) or len(args) < 5:
             return True
         _client, method, full_path, _version, status = args[:5]
-        if method != "GET" or not isinstance(status, int) or status >= 400:
+        if not isinstance(status, int):
             return True
-        path = str(full_path).split("?", 1)[0]
-        return _POLLING_PATH_RE.match(path) is None
+        return not is_polling_request(str(method), str(full_path), status)
 
 
 def install_log_filters(log_level: str = "INFO") -> None:
