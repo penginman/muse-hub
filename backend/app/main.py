@@ -23,14 +23,18 @@ from app.routes import (
     openai_compat, overview, personal_memory, rules, playbooks, role_presets, scheduled_jobs, settings as settings_routes, soul_proposals, tasks,
     vm_screen, ws,
 )
-from app.services import agent_service, cloud_login_service, hosted_runner, muse_direct_runner, scheduler_service, task_service
+from app.services import agent_service, backup_service, cloud_login_service, hosted_runner, muse_direct_runner, scheduler_service, task_service
 from app.services.bootstrap import bootstrap_defaults, recover_orphaned_runs
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     """Create tables, seed defaults and run the lease reaper."""
+    # Snapshot before init_db() migrations when the version changed; a
+    # failure stops startup visibly instead of migrating with no rollback.
+    await asyncio.to_thread(backup_service.snapshot_before_upgrade_if_needed)
     init_db()
+    backup_service.record_version_marker()
     with SessionLocal() as db:
         bootstrap_defaults(db)
         recover_orphaned_runs(db)
@@ -50,6 +54,8 @@ async def lifespan(_app: FastAPI):
         runners.append(asyncio.create_task(
             scheduler_service.scheduler_loop(settings.scheduler_interval_seconds)
         ))
+    if settings.enable_backup:
+        runners.append(asyncio.create_task(backup_service.backup_loop()))
     try:
         yield
     finally:

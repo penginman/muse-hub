@@ -138,7 +138,7 @@ docker compose up -d --build
 
 Then visit `http://<server-ip>:8910` and log in with the admin credentials from `.env`. An empty workspace shows a three-step onboarding card.
 
-> **Persistence and backup**: `muse.db`, `uploads/`, and `profiles/` all live under `./deploy/data/`; back up that directory to preserve data and login state during an upgrade or migration.
+> **Persistence and backup**: `muse.db`, `uploads/`, and `profiles/` all live under `./deploy/data/`. The database is snapshotted automatically every day into `data/backups/` (consistent `VACUUM INTO` copies, 7 daily + 4 weekly rotation, plus a pre-upgrade snapshot); never hot-copy `muse.db` while running (WAL copies can be inconsistent). Back up `uploads/`, `profiles/`, and `.env` (its `JWT_SECRET` decrypts stored credentials) separately — see the [backup & restore manual](backup-restore.md) (Chinese).
 
 ---
 

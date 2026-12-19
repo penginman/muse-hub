@@ -17,6 +17,7 @@ os.environ["ENABLE_HOSTED_RUNNER"] = "false"
 os.environ["ENABLE_MUSE_DIRECT_RUNNER"] = "false"
 os.environ["ENABLE_SCHEDULER"] = "false"
 os.environ["ENABLE_QUOTA_REFRESH"] = "false"
+os.environ["ENABLE_BACKUP"] = "false"
 
 import pytest
 from fastapi.testclient import TestClient

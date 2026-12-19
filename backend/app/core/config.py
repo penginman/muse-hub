@@ -64,6 +64,12 @@ class Settings(BaseSettings):
     db_pool_size: int = Field(default=10, ge=1, le=100)
     db_max_overflow: int = Field(default=20, ge=0, le=200)
     db_pool_timeout_seconds: float = Field(default=10.0, ge=1.0, le=120.0)
+    # Automatic consistent DB snapshots (VACUUM INTO) with 7-day + 4-week
+    # rotation and a pre-upgrade snapshot. Env: ENABLE_BACKUP / BACKUP_DIR
+    # (empty = backups/ beside the DB) / BACKUP_INTERVAL_HOURS.
+    enable_backup: bool = True
+    backup_dir: str = ""
+    backup_interval_hours: int = Field(default=24, ge=1, le=720)
 
     wb2api_base_url: str = "http://127.0.0.1:7863/v1"
     wb2api_api_key: str = ""
