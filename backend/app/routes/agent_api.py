@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
+from app.core.logging_config import audit
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from app.models import Agent, Channel, ChannelMember, Message, Task, User
 from app.routes.deps import require_admin
@@ -161,14 +162,14 @@ async def review_ticket(
     authorization: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ) -> dict:
-    """Supervisor approves/rejects a ticket in review."""
+    """Supervisor or reviewer approves/rejects a ticket in review."""
     agent = _auth(db, authorization, "tickets.review")
     task = db.get(Task, ticket_id)
     if task is None:
         raise NotFoundError("任务单不存在")
     channel = channel_service.get_channel(db, task.channel_id)
-    if not tickets._is_ticket_supervisor(db, channel, agent):
-        raise ForbiddenError("只有频道主管能审查")
+    if not tickets._can_review(db, channel, agent, task):
+        raise ForbiddenError("只有频道主管或审查者能审查（审查者不能审自己的单）")
     if task.status != "waiting_human":
         raise ConflictError(f"任务单当前状态 {task.status}，不在可审查状态")
     reviewed, runs, _woken = task_service.review_task(
@@ -180,6 +181,8 @@ async def review_ticket(
     if payload.note and payload.approved:
         reviewed.review_note = payload.note
         db.commit()
+    audit("ticket.reviewed", actor=agent.handle, channel_id=channel.id,
+          ticket_id=task.id, approved=payload.approved)
     return {"data": tickets.ticket_to_dict(db, reviewed)}
 
 
@@ -249,7 +252,8 @@ def panel_token(
     agent = _agent_or_404(db, agent_id)
     return {"data": agent_api_service.panel_dict(
         agent_api_service.get_token_row(db, agent_id),
-        agent_api_service.is_supervisor_anywhere(db, agent))}
+        agent_api_service.is_supervisor_anywhere(db, agent),
+        agent_api_service.is_reviewer_anywhere(db, agent))}
 
 
 @router.put("/api/agents/{agent_id}/api-access/permissions", response_model=Data[dict])
@@ -265,7 +269,8 @@ def panel_permissions(
         changes[payload.key] = payload.enabled
     row = agent_api_service.set_permissions(db, agent, changes)
     return {"data": agent_api_service.panel_dict(
-        row, agent_api_service.is_supervisor_anywhere(db, agent))}
+        row, agent_api_service.is_supervisor_anywhere(db, agent),
+        agent_api_service.is_reviewer_anywhere(db, agent))}
 
 
 @router.post("/api/agents/{agent_id}/api-access/rotate", response_model=Data[dict])
@@ -278,7 +283,8 @@ def panel_rotate(
     agent = _agent_or_404(db, agent_id)
     _token, row = agent_api_service.rotate_token(db, agent)
     return {"data": agent_api_service.panel_dict(
-        row, agent_api_service.is_supervisor_anywhere(db, agent))}
+        row, agent_api_service.is_supervisor_anywhere(db, agent),
+        agent_api_service.is_reviewer_anywhere(db, agent))}
 
 
 @router.post("/api/agents/{agent_id}/api-access/revoke", response_model=Data[dict])
@@ -290,4 +296,5 @@ def panel_revoke(
     agent = _agent_or_404(db, agent_id)
     row = agent_api_service.revoke_token(db, agent)
     return {"data": agent_api_service.panel_dict(
-        row, agent_api_service.is_supervisor_anywhere(db, agent))}
+        row, agent_api_service.is_supervisor_anywhere(db, agent),
+        agent_api_service.is_reviewer_anywhere(db, agent))}

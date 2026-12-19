@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.exceptions import NotFoundError
 from app.models import Agent, Channel, ChannelMember, ContextItem
-from app.services import muse_direct_client
+from app.services import muse_direct_client, supervisor_service
 
 logger = logging.getLogger(__name__)
 
@@ -81,19 +81,8 @@ def vm_workspace_path(channel_id: int) -> str:
 
 
 def supervisor_agent(db: Session, channel: Channel) -> Agent | None:
-    """Resolve the single writer: default agent first, then supervisor role."""
-    if channel.default_agent_id is not None:
-        member = db.scalar(select(ChannelMember).where(
-            ChannelMember.channel_id == channel.id,
-            ChannelMember.agent_id == channel.default_agent_id,
-        ))
-        if member is not None:
-            return db.get(Agent, channel.default_agent_id)
-    member = db.scalar(select(ChannelMember).where(
-        ChannelMember.channel_id == channel.id,
-        ChannelMember.channel_role == "supervisor",
-    ).order_by(ChannelMember.id.asc()).limit(1))
-    return db.get(Agent, member.agent_id) if member is not None else None
+    """Resolve the single writer via the one supervisor determination."""
+    return supervisor_service.channel_supervisor(db, channel)
 
 
 def is_supervisor(db: Session, channel: Channel, agent_id: int) -> bool:

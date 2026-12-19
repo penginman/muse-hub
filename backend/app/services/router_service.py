@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.models import Agent, AgentRun, Channel, ChannelMember, Message, RoutingDecision, Task, User
 from app.models.base import utcnow
 from app.schemas.message import MessageCreate
-from app.services import channel_service, media_service
+from app.services import channel_service, media_service, supervisor_service
 from app.services.muse_direct.cancellation import interrupt_agent
 
 MENTION_RE = re.compile(r"(?<![\w@])@([a-zA-Z0-9][a-zA-Z0-9_-]*)")
@@ -177,36 +177,11 @@ def _cancel_auto_continuations(db: Session, channel: Channel) -> list[int]:
 
 
 def _supervisor_agent_id(db: Session, channel: Channel) -> int | None:
-    """Resolve the channel supervisor: default agent, supervisor role, coordinator."""
-    if channel.default_agent_id is not None:
-        member = db.scalar(select(ChannelMember.id).where(
-            ChannelMember.channel_id == channel.id,
-            ChannelMember.agent_id == channel.default_agent_id,
-        ))
-        if member is not None:
-            return channel.default_agent_id
-    member = db.scalar(select(ChannelMember).where(
-        ChannelMember.channel_id == channel.id,
-        ChannelMember.channel_role == "supervisor",
-    ).order_by(ChannelMember.id.asc()).limit(1))
-    if member is not None:
-        return member.agent_id
-    if channel.channel_type == "dm" and channel.dm_agent_id is not None:
-        agent = db.get(Agent, channel.dm_agent_id)
-        if agent is not None and (agent.role or "").lower() == "coordinator":
-            return agent.id
-        return None
-    agent_id = db.scalar(
-        select(Agent.id)
-        .join(ChannelMember, ChannelMember.agent_id == Agent.id)
-        .where(
-            ChannelMember.channel_id == channel.id,
-            func.lower(Agent.role) == "coordinator",
-            ChannelMember.channel_role != "observer",
-        )
-        .order_by(ChannelMember.id.asc()).limit(1)
-    )
-    return agent_id
+    """Interrupt-merge target: the channel supervisor, with the legacy
+    coordinator fallback (merge targeting only, no supervisor rights)."""
+    supervisor = supervisor_service.channel_supervisor(
+        db, channel, coordinator_fallback=True)
+    return supervisor.id if supervisor is not None else None
 
 
 def _interrupt_supervisor_chat(
@@ -379,13 +354,11 @@ def _single_target(
         if member.channel_role != "observer"
         and not (message.sender_type == "agent" and agent.id == message.sender_id)
     ]
-    if channel.default_agent_id is not None:
+    supervisor = supervisor_service.channel_supervisor(db, channel)
+    if supervisor is not None:
         for agent, _member in filtered:
-            if agent.id == channel.default_agent_id:
-                return agent, "频道默认主管接话"
-    for agent, member in filtered:
-        if member.channel_role == "supervisor":
-            return agent, "频道主管接话"
+            if agent.id == supervisor.id:
+                return agent, "频道主管接话"
     if target := _text_mentioned_target(filtered, message.content):
         return target, "文本提及成员名"
     if target := _recent_task_target(db, channel.id, filtered):
@@ -440,19 +413,7 @@ def _group_targets(
 
 def _channel_supervisor(db: Session, channel: Channel) -> Agent | None:
     """Channel supervisor regardless of online/auto_reply state, if any."""
-    if channel.default_agent_id is not None:
-        member = db.scalar(select(ChannelMember).where(
-            ChannelMember.channel_id == channel.id,
-            ChannelMember.agent_id == channel.default_agent_id,
-            ChannelMember.channel_role != "observer",
-        ))
-        if member is not None:
-            return db.get(Agent, channel.default_agent_id)
-    member = db.scalar(select(ChannelMember).where(
-        ChannelMember.channel_id == channel.id,
-        ChannelMember.channel_role == "supervisor",
-    ).order_by(ChannelMember.id.asc()).limit(1))
-    return db.get(Agent, member.agent_id) if member is not None else None
+    return supervisor_service.channel_supervisor(db, channel)
 
 
 def _dedupe_agents(agents: list[Agent]) -> list[Agent]:

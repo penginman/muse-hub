@@ -11,10 +11,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.logging_config import audit
 from app.core.exceptions import AppError, ForbiddenError, NotFoundError
-from app.models import API_PERMISSIONS, Agent, AgentApiToken, Channel, ChannelMember
+from app.models import API_PERMISSIONS, Agent, AgentApiToken
 from app.models.agent_api import default_permissions
 from app.models.base import utcnow
+from app.services import supervisor_service
 
 logger = logging.getLogger(__name__)
 TOKEN_PREFIX = "hubagt_"
@@ -30,11 +32,12 @@ def get_token_row(db: Session, agent_id: int) -> AgentApiToken | None:
 
 
 def is_supervisor_anywhere(db: Session, agent: Agent) -> bool:
-    return bool(db.scalar(select(ChannelMember.id).where(
-        ChannelMember.agent_id == agent.id,
-        ChannelMember.channel_role == "supervisor",
-    ).limit(1)) or db.scalar(select(Channel.id).where(
-        Channel.default_agent_id == agent.id).limit(1)))
+    """Canonical determination: designated supervisor of some channel."""
+    return supervisor_service.is_supervisor_anywhere(db, agent)
+
+
+def is_reviewer_anywhere(db: Session, agent: Agent) -> bool:
+    return supervisor_service.is_reviewer_anywhere(db, agent)
 
 
 def _stored_permissions(row: AgentApiToken) -> dict:
@@ -58,12 +61,14 @@ def backfill_permission_defaults(db: Session, row: AgentApiToken, agent: Agent) 
     db.commit()
 
 
-def panel_dict(row: AgentApiToken | None, supervisor: bool = False) -> dict:
+def panel_dict(row: AgentApiToken | None, supervisor: bool = False,
+               reviewer: bool = False) -> dict:
     """Admin panel view: masked hash only, never the plaintext token."""
     if row is None:
         return {
             "exists": False, "token_hash_masked": None,
-            "permissions": default_permissions(supervisor), "last_used_at": None,
+            "permissions": default_permissions(supervisor, reviewer),
+            "last_used_at": None,
             "created_at": None, "rotated_at": None, "revoked": False,
         }
     permissions = row.permissions
@@ -88,7 +93,8 @@ def rotate_token(db: Session, agent: Agent) -> tuple[str, AgentApiToken]:
         row = AgentApiToken(
             agent_id=agent.id, token_hash=_hash(token),
             permissions_json=json.dumps(default_permissions(
-                is_supervisor_anywhere(db, agent))))
+                is_supervisor_anywhere(db, agent),
+                is_reviewer_anywhere(db, agent))))
         db.add(row)
     else:
         row.token_hash = _hash(token)
@@ -100,6 +106,8 @@ def rotate_token(db: Session, agent: Agent) -> tuple[str, AgentApiToken]:
     row.revoked = False
     db.commit()
     db.refresh(row)
+    audit("agent_api.token_rotated", actor="admin", agent_id=agent.id,
+          agent_handle=agent.handle)
     _sync_vm_config(agent, token)
     return token, row
 
@@ -110,6 +118,8 @@ def revoke_token(db: Session, agent: Agent) -> AgentApiToken | None:
         row.revoked = True
         db.commit()
         db.refresh(row)
+        audit("agent_api.token_revoked", actor="admin", agent_id=agent.id,
+              agent_handle=agent.handle)
     return row
 
 
@@ -125,6 +135,10 @@ def set_permissions(db: Session, agent: Agent, permissions: dict) -> AgentApiTok
     row.permissions_json = json.dumps(merged)
     db.commit()
     db.refresh(row)
+    audit("agent_api.permissions_changed", actor="admin", agent_id=agent.id,
+          agent_handle=agent.handle,
+          permissions={k: bool(v) for k, v in (permissions or {}).items()
+                       if k in API_PERMISSIONS})
     return row
 
 
