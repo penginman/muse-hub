@@ -1,7 +1,7 @@
 """Per-channel shared workspace: server files, git history and VM sync.
 
 The server copy is the source of truth.  Before a direct agent is triggered
-the four Markdown files are copied into its VM at
+the Markdown files are copied into its VM at
 ``workspace/hub-shared/channel-<id>/``; only the channel supervisor's copy is
 pulled back afterwards (single writer), other members get a read-only
 snapshot whose edits are never collected.  Every sync outcome is recorded so
@@ -29,7 +29,7 @@ from app.services import muse_direct_client
 
 logger = logging.getLogger(__name__)
 
-WORKSPACE_FILES = ("README.md", "MEMORY.md", "STATUS.md", "decisions.md")
+WORKSPACE_FILES = ("README.md", "MEMORY.md", "STATUS.md", "decisions.md", "RULES.md")
 MAX_FILE_BYTES = 512 * 1024
 _KIND_LABELS = {
     "thread_summary": "阶段摘要",
@@ -148,12 +148,13 @@ def _seed_decisions(db: Session, channel: Channel) -> str:
 
 
 def _seed_contents(db: Session, channel: Channel, supervisor: Agent | None) -> dict[str, str]:
-    """First-creation contents for the four shared files."""
+    """First-creation contents for the shared files (incl. project RULES.md)."""
     writer = f"@{supervisor.handle}" if supervisor is not None else "（尚未指定主管）"
     readme = (
         f"# {channel.name} · 共享工作区\n\n"
         f"- 频道 ID：{channel.id}\n- 单写维护：主管 {writer}，其他成员只读并在群里建议记录什么。\n"
-        "- `MEMORY.md` 长期记忆；`STATUS.md` 当前状态；`decisions.md` 已拍板结论。\n"
+        "- `MEMORY.md` 长期记忆；`STATUS.md` 当前状态；`decisions.md` 已拍板结论；"
+        "`RULES.md` 本频道项目规则（守则第三层，主管单写）。\n"
         "- 服务器副本为真相源，主管触发前同步进 VM、回复后拉回并自动提交 git。\n"
     )
     status = f"# {channel.name} · 当前状态\n\n（由主管 {writer} 维护：进行中事项、阻塞与下一步。）\n"
@@ -162,7 +163,16 @@ def _seed_contents(db: Session, channel: Channel, supervisor: Agent | None) -> d
         "MEMORY.md": _seed_memory(db, channel),
         "STATUS.md": status,
         "decisions.md": _seed_decisions(db, channel),
+        "RULES.md": _seed_rules(channel),
     }
+
+
+def _seed_rules(channel: Channel) -> str:
+    """Initial RULES.md placeholder; kept in sync with rules_service default."""
+    return (
+        "# 项目规则\n\n"
+        "（本频道项目规则，由主管单写维护；暂无额外规则时保持本说明即可。）\n"
+    )
 
 
 def _git(directory: Path, *args: str, author: Agent | None = None) -> subprocess.CompletedProcess:
@@ -276,7 +286,7 @@ def record_sync(
 
 
 def _file_rows(directory: Path) -> list[dict]:
-    """Serialize the four files in contract order with mtime stamps."""
+    """Serialize the workspace files in contract order with mtime stamps."""
     rows = []
     for name in WORKSPACE_FILES:
         path = directory / name
@@ -316,7 +326,7 @@ def get_workspace(db: Session, channel_id: int) -> dict:
 
 
 def _snapshot_bytes(db: Session, channel: Channel) -> dict[str, bytes]:
-    """Ensure the workspace, then read a consistent copy of the four files."""
+    """Ensure the workspace, then read a consistent copy of the workspace files."""
     directory = ensure_workspace(db, channel)
     with _lock_for(channel.id):
         return {name: (directory / name).read_bytes() for name in WORKSPACE_FILES}
@@ -345,7 +355,7 @@ def sync_to_vm(db: Session, agent: Agent, channel: Channel) -> dict:
 
 
 def _download_vm_files(agent: Agent, channel: Channel) -> tuple[dict[str, bytes], list[str]]:
-    """Download the supervisor's four files, collecting per-file errors."""
+    """Download the supervisor's workspace files, collecting per-file errors."""
     downloaded: dict[str, bytes] = {}
     errors: list[str] = []
     for name in WORKSPACE_FILES:

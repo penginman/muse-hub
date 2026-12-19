@@ -37,6 +37,27 @@ def is_supervisor_anywhere(db: Session, agent: Agent) -> bool:
         Channel.default_agent_id == agent.id).limit(1)))
 
 
+def _stored_permissions(row: AgentApiToken) -> dict:
+    try:
+        stored = json.loads(row.permissions_json or "{}")
+    except (TypeError, ValueError):
+        stored = {}
+    return stored if isinstance(stored, dict) else {}
+
+
+def backfill_permission_defaults(db: Session, row: AgentApiToken, agent: Agent) -> None:
+    """Give pre-rules.write tokens the role default (supervisor on, member off).
+
+    Only a missing key is filled; an explicit admin toggle is never undone.
+    """
+    stored = _stored_permissions(row)
+    if "rules.write" in stored:
+        return
+    stored["rules.write"] = is_supervisor_anywhere(db, agent)
+    row.permissions_json = json.dumps(stored)
+    db.commit()
+
+
 def panel_dict(row: AgentApiToken | None, supervisor: bool = False) -> dict:
     """Admin panel view: masked hash only, never the plaintext token."""
     if row is None:
@@ -45,10 +66,13 @@ def panel_dict(row: AgentApiToken | None, supervisor: bool = False) -> dict:
             "permissions": default_permissions(supervisor), "last_used_at": None,
             "created_at": None, "rotated_at": None, "revoked": False,
         }
+    permissions = row.permissions
+    if "rules.write" not in _stored_permissions(row):
+        permissions["rules.write"] = supervisor
     return {
         "exists": True,
         "token_hash_masked": f"{row.token_hash[:8]}…{row.token_hash[-4:]}",
-        "permissions": row.permissions,
+        "permissions": permissions,
         "last_used_at": row.last_used_at,
         "created_at": row.created_at,
         "rotated_at": row.rotated_at,
@@ -69,6 +93,10 @@ def rotate_token(db: Session, agent: Agent) -> tuple[str, AgentApiToken]:
     else:
         row.token_hash = _hash(token)
         row.rotated_at = utcnow()
+        stored = _stored_permissions(row)
+        if "rules.write" not in stored:
+            stored["rules.write"] = is_supervisor_anywhere(db, agent)
+            row.permissions_json = json.dumps(stored)
     row.revoked = False
     db.commit()
     db.refresh(row)
@@ -89,6 +117,7 @@ def set_permissions(db: Session, agent: Agent, permissions: dict) -> AgentApiTok
     row = get_token_row(db, agent.id)
     if row is None:
         raise NotFoundError("该智能体还没有 API 令牌，请先轮换生成")
+    backfill_permission_defaults(db, row, agent)
     merged = row.permissions
     for name, enabled in (permissions or {}).items():
         if name in API_PERMISSIONS:
@@ -113,6 +142,7 @@ def authenticate(db: Session, authorization: str | None) -> tuple[Agent, AgentAp
     agent = db.get(Agent, row.agent_id)
     if agent is None:
         raise AppError("令牌对应的智能体不存在", status_code=401)
+    backfill_permission_defaults(db, row, agent)
     row.last_used_at = utcnow()
     db.commit()
     return agent, row

@@ -6,6 +6,7 @@ from app.models.agents import Agent
 from app.models.base import Base, utcnow
 from app.models.channels import Channel, ChannelMember
 from app.models.context import ContextItem
+from app.models.global_rules import GlobalRules
 from app.models.interactions import InteractionRequest
 from app.models.messages import Message, normalize_reactions
 from app.models.personal_memory import PersonalMemory
@@ -32,6 +33,7 @@ __all__ = [
     "Channel",
     "ChannelMember",
     "ContextItem",
+    "GlobalRules",
     "InteractionRequest",
     "Message",
     "PersonalMemory",

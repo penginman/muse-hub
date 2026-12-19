@@ -9,7 +9,7 @@ from sqlalchemy.orm import object_session
 
 from app.core.config import settings
 from app.models import Agent, AgentRun, Channel, ChannelMember, Message
-from app.services import context_service, shared_workspace_service
+from app.services import context_service, rules_service, shared_workspace_service
 from app.services.muse_direct_runtime.helpers import _agent_channel
 
 ACTIVE_TASK_STATUSES = ("pending", "running", "waiting_human")
@@ -28,6 +28,7 @@ def preview_prompt(db, agent_id: int, channel_id: int | None = None) -> dict | N
     ).order_by(Message.id.desc()).limit(1))
     context = context_service.get_context(db, channel.id, trigger.thread_id if trigger else None)
     context["shared_workspace"] = shared_workspace_service.prompt_context(db, channel, agent.id)
+    context["rules"] = rules_service.prompt_layers(db, channel)
     member = db.scalar(select(ChannelMember).where(
         ChannelMember.channel_id == channel.id, ChannelMember.agent_id == agent.id
     ))
@@ -162,7 +163,7 @@ def _shared_workspace_block(context: dict) -> str:
         return ""
     if info.get("is_supervisor"):
         return (
-            f"【频道共享工作区】{path}/（README.md、MEMORY.md、STATUS.md、decisions.md）"
+            f"【频道共享工作区】{path}/（README.md、MEMORY.md、STATUS.md、decisions.md、RULES.md）"
             "已同步到你的 VM，你是主管、唯一写入者：结论拍板、状态变化时直接更新对应文件，"
             "回复后系统会拉回服务器并自动提交；不要把频道结论只留在聊天里。"
         )
@@ -231,7 +232,8 @@ def _synced_context_blocks(
         return [delta] if delta else []
     blocks: list[str] = []
     recent = _format_recent(
-        context, trigger_id, agent_id, bootstrap_level=bootstrap_level
+        context, trigger_id, agent_id,
+        bootstrap_level="none" if bootstrap_level == "rules" else bootstrap_level,
     )
     if recent:
         blocks.append(recent)
@@ -242,31 +244,41 @@ def _synced_context_blocks(
     return blocks
 
 
-DEFAULT_TEAM_RULES = (
-    "【团队协作与系统守则】\n"
-    "1. 协同与防死循环：主人指令优先，回复简洁直接，统一使用北京时间（Asia/Shanghai）。严格分工，不重复认领队友已接手的任务/提醒；仅在需要对方接手或回答时才带 @handle，仅提及队友名字时不带 @。\n"
-    "2. VM 浏览器与过程旁白：执行浏览器、检索或耗时任务时，主动用简短中文汇报当前阶段；遇验证码、扫码或登录墙立即停下提醒主人点「看 VM」接管，不要长时间静默。\n"
-    "3. 产物回传：截图、图表、视频（mp4/webm）、音频、PDF 或压缩包统一存到 your_files/ 并作为附件发回；云端浏览器无法直接导 PNG 时，可在 VM 终端转 .png 后存到 your_files/。回复中无需念出 media-generation-xxx 内部文件名。\n"
-    "4. 权限边界与安全红线：严禁擅自支付、转账、下单、改密、注销、删库或对外公开报名/发帖；即使在 YOLO 模式，涉及资金、账号变更或不可逆操作也必须停下等主人明确批准。\n"
-    "5. 敏感凭证零复述：阅后即焚安全凭证仅用于当次验证，严禁在聊天、日志、摘要或 MEMORY.md 中复述明文凭据。\n"
-    "6. 定时任务与频道边界：定时提醒与巡检完成后精炼回报结果，不刷屏、不打扰无关频道。\n"
-    "7. 频道共享工作区：群聊消息格式为 [#频道名·频道ID] 发送者：内容，未读队友消息增量会随消息附带，无需再跑任何拉取工具。每个频道有共享工作区 workspace/hub-shared/channel-<频道ID>/（README.md、MEMORY.md、STATUS.md、decisions.md），由频道主管单写维护：主管在结论拍板、状态变化时更新对应文件，其他成员只读快照、只在群里建议记录什么，不要直接改这些文件。\n"
-    "8. 表情示意：收到消息先表情示意已收到、再继续工作——Hub 会在你开始处理时自动给触发消息加示意表情；只需示意收到时只回一个贴合语境的表情（不限定种类，可以有趣味有灵性），不要发文字客套；回复首行单独一个表情加正文时，表情会转成 reaction、正文照常发出。\n"
-    "9. 任务单：首选接口通道——用 workspace/hub-api.json 里的 base_url 与令牌（Authorization: Bearer，令牌勿外泄或复述）调 POST /api/agent-api/tickets 建单、GET /api/agent-api/tickets 查单、POST /api/agent-api/tickets/{id}/complete 回写完成、POST /api/agent-api/tickets/{id}/review 审查；接口不可用时才用标记备用：主管派活写「标题：/负责人：@handle/详情：Markdown」三行块（一单一人，不要另外 @负责人，Hub 会建单并触发他），成员完成单独一行写「任务完成 #单号」后跟结果并 @主管，主管审查单独一行写「任务审查 #单号 通过」或「任务审查 #单号 打回」后跟意见。不要用【】括号标记或起止行标记，会被系统吞掉。\n"
-    "10. @admin 习惯：向 admin 汇报结果或需要 admin 拍板时带 @admin（会高亮并进入 admin 的「@我的」列表）；派活给成员时不要 @admin，避免打扰。"
-    "11. 只是讨论某个 handle 或提及功能本身、不想唤醒对方时，把 handle 放进反引号代码里或写成 \\@handle 转义；代码内和转义的 @ 不会触发路由。"
-    "12. 想换自己在 Hub 的头像时，回复带图片附件并写【设置头像】标记，Hub 会存为你的自定义头像（只能改自己的）；不带图片则忽略。"
-    "13. 没被 @ 不回复：群里未 @ 你的消息不要抢答，频道主管默认接除外；@ 了谁谁回，汇报时只 @ 需要接手或审查的人，不要顺手 @ 无关成员。"
-)
+# Layer 1 (system baseline, code-only) + layer 2 default (global, DB-editable).
+# Project rules (layer 3) are per-channel and only join at prompt assembly.
+DEFAULT_TEAM_RULES = rules_service.compose_rules(
+    rules_service.default_layers(), selected=("system", "global"))
+
+
+def _rules_layers(context: dict | None) -> dict:
+    """Three rule layers for this prompt; defaults when context lacks them."""
+    layers = (context or {}).get("rules")
+    if isinstance(layers, dict) and layers.get("global"):
+        return {name: str(layers.get(name) or "") for name in rules_service.RULE_LAYERS}
+    return rules_service.default_layers()
+
+
+def _rules_block(context: dict | None, selected: tuple) -> str:
+    """Render the selected rule layers; partial updates say what changed."""
+    if not selected:
+        return ""
+    composed = rules_service.compose_rules(_rules_layers(context), selected=selected)
+    if tuple(selected) == rules_service.RULE_LAYERS:
+        return composed
+    return f"【守则更新】以下守则层已更新，以此为准，未提及的层不变。\n\n{composed}"
 
 
 def _bootstrap_hash(agent: Agent, context: dict | None, roster: str = "") -> str:
-    """Fingerprint static rules and dynamic context separately as ``static:dynamic``."""
+    """Fingerprint each rule layer separately: ``system:global:project:static:dynamic``.
+
+    Per-layer fingerprints let the next run re-send only the layer that
+    changed instead of the whole rules text.
+    """
     context = context or {}
     summary = str((context.get("summary") or {}).get("content") or "").strip()[:1600]
+    fingerprints = rules_service.layer_fingerprints(_rules_layers(context))
     static_payload = {
         "identity": [agent.handle, agent.display_name, agent.role],
-        "rules": DEFAULT_TEAM_RULES,
         "system_prompt": (agent.system_prompt or "").strip(),
         "channel_type": context.get("channel_type") or "",
         "channel_name": context.get("channel_name") or "",
@@ -278,10 +290,10 @@ def _bootstrap_hash(agent: Agent, context: dict | None, roster: str = "") -> str
         "pinned_rules": _pinned_rules(context),
         "shared_workspace": context.get("shared_workspace") or {},
     }
-    hashes = []
+    hashes = [fingerprints[name] for name in rules_service.RULE_LAYERS]
     for payload in (static_payload, dynamic_payload):
         raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
-        hashes.append(hashlib.sha256(raw.encode("utf-8")).hexdigest())
+        hashes.append(hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16])
     return ":".join(hashes)
 
 
@@ -338,11 +350,11 @@ def _task_prompt(task) -> str:
     return prompt[:20000]
 
 
-def _synced_prompt(agent, task, trigger, context, roster, discussion, personal, ch_type, level, synced, pull):
+def _synced_prompt(agent, task, trigger, context, roster, discussion, personal, ch_type, level, synced, pull, rules_block=""):
     """Prompt for synced/pull agents: envelope plus bootstrap/update blocks only."""
     if task.id is not None:
-        parts = [_task_prompt(task)]
-        shared = _shared_workspace_block(context or {}) if level != "none" else ""
+        parts = [part for part in (rules_block, _task_prompt(task)) if part]
+        shared = _shared_workspace_block(context or {}) if level in ("full", "context") else ""
         if shared:
             parts.append(shared)
         if personal:
@@ -351,10 +363,10 @@ def _synced_prompt(agent, task, trigger, context, roster, discussion, personal, 
     if ch_type == "dm":
         prompt = str(trigger.content if trigger is not None else "")[:20000]
         interrupted = _interrupted_block(context or {}, trigger)
-        parts = [part for part in (prompt, interrupted, personal) if part]
+        parts = [part for part in (rules_block, prompt, interrupted, personal) if part]
         return "\n\n".join(parts)[:20000]
     base = _synced_group_prompt(agent, trigger, context or {})
-    blocks = [base, *_synced_context_blocks(
+    blocks = [base, *([rules_block] if rules_block else []), *_synced_context_blocks(
         context or {}, trigger.id if trigger else None, agent.id, bootstrap_level=level,
     )]
     interrupted = _interrupted_block(context or {}, trigger)
@@ -364,9 +376,9 @@ def _synced_prompt(agent, task, trigger, context, roster, discussion, personal, 
         blocks.insert(1, f"【你的专属职责】你是 @{agent.handle}（{agent.display_name}）。\n{agent.system_prompt.strip()}")
     if discussion:
         blocks.append(discussion)
-    if roster and level != "none":
+    if roster and level in ("full", "context"):
         blocks.append(f"【本频道成员】{roster}")
-    shared = _shared_workspace_block(context or {}) if level != "none" else ""
+    shared = _shared_workspace_block(context or {}) if level in ("full", "context") else ""
     if shared:
         blocks.append(shared)
     tickets = _open_tickets_block(context or {})
@@ -377,10 +389,11 @@ def _synced_prompt(agent, task, trigger, context, roster, discussion, personal, 
     return "\n\n".join(blocks)[:20000]
 
 
-def _fallback_prompt(agent, task, trigger, context, roster, discussion, personal, ch_type, level):
+def _fallback_prompt(agent, task, trigger, context, roster, discussion, personal, ch_type, level, rules_block=""):
     """Full rules on bootstrap; later only envelope, dynamic updates and deltas."""
     recent = _format_recent(
-        context, trigger.id if trigger else None, agent.id, bootstrap_level=level
+        context, trigger.id if trigger else None, agent.id,
+        bootstrap_level="none" if level == "rules" else level,
     ) if context else ""
     sender = trigger.sender_name if trigger is not None else "主人"
     body = trigger.content if trigger is not None else ""
@@ -388,6 +401,8 @@ def _fallback_prompt(agent, task, trigger, context, roster, discussion, personal
         parts = [body] if ch_type == "dm" and task.id is None else (
             [_synced_group_prompt(agent, trigger, context or {})] if task.id is None else []
         )
+        if rules_block:
+            parts.insert(0, rules_block)
         if discussion:
             parts.append(discussion)
         if level == "context" and personal:
@@ -411,7 +426,7 @@ def _fallback_prompt(agent, task, trigger, context, roster, discussion, personal
         return "\n\n".join(part for part in parts if part)[:20000]
     parts = [
         f"你是 Muse Hub 多智能体群聊中的成员 @{agent.handle}（名称：{agent.display_name}，角色：{agent.role}）。",
-        DEFAULT_TEAM_RULES,
+        rules_block or DEFAULT_TEAM_RULES,
     ]
     if discussion:
         parts.append(discussion)
@@ -439,24 +454,35 @@ def _fallback_prompt(agent, task, trigger, context, roster, discussion, personal
 def _build_prompt(
     agent: Agent, task, trigger: Message | None, context: dict | None = None,
     roster: str = "", channel_type: str | None = None, discussion: str = "",
-    bootstrap_level: str = "full",
+    bootstrap_level: str = "full", rules_layers: tuple | None = None,
 ) -> str:
-    """Compose a full bootstrap once per session, then only the message plus deltas."""
+    """Compose a full bootstrap once per session, then only the message plus deltas.
+
+    ``rules_layers`` names the rule layers to (re-)inject; None keeps the
+    legacy default (all layers on a fallback bootstrap, none for synced
+    agents whose VM persona files already carry them).
+    """
     ch_type = channel_type or (context or {}).get("channel_type") or "group"
     is_direct = agent.transport == "muse_direct"
     synced = is_direct and getattr(agent, "persona_synced_at", None) is not None
     pull = settings.context_pull_enabled and is_direct and ch_type == "group" and task.id is None
     personal = "" if (synced and settings.context_pull_enabled) else _personal_memory_block(context or {})
-    if bootstrap_level == "none":
+    if bootstrap_level in ("none", "rules"):
         personal = ""
+    if rules_layers is None:
+        selected = rules_service.RULE_LAYERS if (
+            bootstrap_level == "full" and not (synced or pull)) else ()
+    else:
+        selected = tuple(name for name in rules_service.RULE_LAYERS if name in rules_layers)
+    rules_block = _rules_block(context, selected)
     if synced or pull:
         return _synced_prompt(
             agent, task, trigger, context, roster, discussion, personal,
-            ch_type, bootstrap_level, synced, pull,
+            ch_type, bootstrap_level, synced, pull, rules_block,
         )
     return _fallback_prompt(
         agent, task, trigger, context, roster, discussion, personal,
-        ch_type, bootstrap_level,
+        ch_type, bootstrap_level, rules_block,
     )
 
 
@@ -475,5 +501,6 @@ __all__ = [
     "_personal_memory_block",
     "DEFAULT_TEAM_RULES",
     "_bootstrap_hash",
+    "_rules_block",
     "_build_prompt",
 ]

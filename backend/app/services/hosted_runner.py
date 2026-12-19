@@ -18,8 +18,8 @@ from app.realtime.hub import manager
 from app.schemas.bridge import AgentMessageIn, TaskCompleteIn
 from app.services import (
     agent_memory_service, bridge_service, channel_service, context_service,
-    discussion_service, error_text, llm_connectivity_service, task_service,
-    task_ticket_service,
+    discussion_service, error_text, llm_connectivity_service, rules_service,
+    task_service, task_ticket_service,
 )
 
 logger = logging.getLogger("muse.hosted_runner")
@@ -110,21 +110,16 @@ def _history_messages(agent: Agent, context: dict, trigger_id: int | None = None
 
 
 def _system_prompt(agent: Agent, context: dict) -> str:
-    """Build a compact system prompt from persona, rules and memory."""
+    """System prompt: persona + three rule layers + pinned rules/memory.
+
+    Hosted runs are stateless, so all three layers ride every call in
+    system -> global -> project order (no fingerprint to diff against).
+    """
     parts = [agent.system_prompt or f"你是 Muse Hub 的智能体 @{agent.handle}，请简洁回答问题。"]
-    parts.append(
-        "被提到或派活、只需示意收到时，只回一个贴合语境的表情（不限定种类，可以有趣味有灵性），"
-        "不要发文字客套；需要实质答复或执行时再正常回复。"
-    )
-    parts.append(
-        "任务单：有 workspace/hub-api.json 接口配置时首选接口通道（POST /api/agent-api/tickets 建单、"
-        "GET /api/agent-api/tickets 查单、POST /api/agent-api/tickets/{id}/complete 回写完成、"
-        "POST /api/agent-api/tickets/{id}/review 审查，令牌勿外泄或复述）；"
-        "接口不可用时才用标记备用：主管派活写「标题：/负责人：@handle/详情：Markdown」三行块"
-        "（一单一人，不要另外 @负责人）；成员完成单独一行写「任务完成 #单号」后跟结果并 @主管；"
-        "主管审查单独一行写「任务审查 #单号 通过」或「任务审查 #单号 打回」后跟意见。"
-        "不要用【】括号标记或起止行标记。"
-    )
+    layers = context.get("rules")
+    if not isinstance(layers, dict) or not layers.get("global"):
+        layers = rules_service.default_layers()
+    parts.append(rules_service.compose_rules(layers))
     rules = [_clip_text(item.get("content"), 120) for item in (context.get("tier1") or [])[:5]]
     if rules:
         parts.append("【长期规则】\n" + "\n".join(f"- {rule}" for rule in rules if rule))
@@ -246,6 +241,7 @@ def _prepare_run(db, run: AgentRun, agent: Agent) -> tuple[Task, str, dict] | No
     context = context_service.get_context(db, run.channel_id, thread_id)
     context["trigger_message_id"] = run.trigger_message_id
     channel = db.get(Channel, run.channel_id)
+    context["rules"] = rules_service.prompt_layers(db, channel)
     if channel is not None and channel.channel_type == "group":
         context["open_tickets"] = task_ticket_service.open_tickets_summary(
             db, channel, agent.id)

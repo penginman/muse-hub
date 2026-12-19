@@ -266,6 +266,7 @@ def test_all_core_tables_are_registered():
         "agent_session_bindings",
         "admin_mention_reads",
         "agent_api_tokens",
+        "global_rules",
     }
     assert set(Base.metadata.tables) == expected
 

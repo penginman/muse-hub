@@ -14,7 +14,7 @@ from app.routes.deps import require_admin
 from app.schemas.common import Data
 from app.services import (
     agent_api_service, agent_avatar_service, bridge_service, channel_service,
-    media_service, task_service, task_ticket_service as tickets,
+    media_service, rules_service, task_service, task_ticket_service as tickets,
 )
 from app.schemas.task import TaskReviewRequest
 
@@ -35,6 +35,10 @@ class TicketCompleteIn(BaseModel):
 class TicketReviewIn(BaseModel):
     approved: bool
     note: str = ""
+
+
+class GlobalRulesIn(BaseModel):
+    content: str
 
 
 class PermissionsIn(BaseModel):
@@ -198,6 +202,35 @@ async def upload_avatar(
     return {"data": result}
 
 
+@router.get("/api/agent-api/rules", response_model=Data[dict])
+def read_global_rules(
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Supervisor reads the global layer before editing it (rules.write)."""
+    _auth(db, authorization, "rules.write")
+    return {"data": rules_service.global_rules_dict(db)}
+
+
+@router.put("/api/agent-api/rules", response_model=Data[dict])
+def write_global_rules(
+    payload: GlobalRulesIn,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Channel supervisor updates the global layer; members are refused.
+
+    Permission whitelist first, then identity: even a member granted
+    rules.write by admin cannot write unless they supervise a channel.
+    The system baseline is code-only and never part of this payload.
+    """
+    agent = _auth(db, authorization, "rules.write")
+    if not agent_api_service.is_supervisor_anywhere(db, agent):
+        raise ForbiddenError("只有频道主管能改全局规则")
+    rules_service.update_global_rules(db, payload.content, f"agent:{agent.handle}")
+    return {"data": rules_service.global_rules_dict(db)}
+
+
 # --- admin panel -----------------------------------------------------------
 
 def _agent_or_404(db: Session, agent_id: int) -> Agent:
@@ -231,7 +264,8 @@ def panel_permissions(
     if payload.key is not None and payload.enabled is not None:
         changes[payload.key] = payload.enabled
     row = agent_api_service.set_permissions(db, agent, changes)
-    return {"data": agent_api_service.panel_dict(row)}
+    return {"data": agent_api_service.panel_dict(
+        row, agent_api_service.is_supervisor_anywhere(db, agent))}
 
 
 @router.post("/api/agents/{agent_id}/api-access/rotate", response_model=Data[dict])
@@ -243,7 +277,8 @@ def panel_rotate(
     """Rotate: plaintext goes only to the VM config, never to the browser."""
     agent = _agent_or_404(db, agent_id)
     _token, row = agent_api_service.rotate_token(db, agent)
-    return {"data": agent_api_service.panel_dict(row)}
+    return {"data": agent_api_service.panel_dict(
+        row, agent_api_service.is_supervisor_anywhere(db, agent))}
 
 
 @router.post("/api/agents/{agent_id}/api-access/revoke", response_model=Data[dict])
@@ -254,4 +289,5 @@ def panel_revoke(
 ) -> dict:
     agent = _agent_or_404(db, agent_id)
     row = agent_api_service.revoke_token(db, agent)
-    return {"data": agent_api_service.panel_dict(row)}
+    return {"data": agent_api_service.panel_dict(
+        row, agent_api_service.is_supervisor_anywhere(db, agent))}

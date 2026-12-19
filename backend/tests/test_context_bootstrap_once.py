@@ -50,8 +50,9 @@ def test_bootstrap_hash_splits_static_and_dynamic():
     agent = _agent()
     first = prompting._bootstrap_hash(agent, _context("摘要一"), "@alice")
     second = prompting._bootstrap_hash(agent, _context("摘要二"), "@alice")
-    assert first.split(":")[0] == second.split(":")[0]
-    assert first.split(":")[1] != second.split(":")[1]
+    # system:global:project:static:dynamic — only the dynamic part moves.
+    assert first.split(":")[:4] == second.split(":")[:4]
+    assert first.split(":")[4] != second.split(":")[4]
 
 
 def _data(response):

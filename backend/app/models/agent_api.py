@@ -10,18 +10,19 @@ from app.models.base import Base, CreatedAtMixin, IdMixin
 
 API_PERMISSIONS = (
     "tickets.create", "tickets.read", "tickets.complete",
-    "tickets.review", "avatar.upload",
+    "tickets.review", "avatar.upload", "rules.write",
 )
 
 
 def default_permissions(supervisor: bool = False) -> dict:
-    """Least privilege by role: supervisor create/review, member complete."""
+    """Least privilege: supervisor create/review/rules.write, member complete."""
     return {
         "tickets.create": supervisor,
         "tickets.read": True,
         "tickets.complete": not supervisor,
         "tickets.review": supervisor,
         "avatar.upload": True,
+        "rules.write": supervisor,
     }
 
 

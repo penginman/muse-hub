@@ -13,7 +13,7 @@ from app.models import Agent, AgentRun, Channel, ChannelMember, Message, Task
 from app.models.base import utcnow
 from app.realtime.hub import manager
 from app.schemas.bridge import AgentMessageIn, TaskCompleteIn
-from app.services import agent_memory_service, bridge_service, context_service, discussion_service, error_text, muse_direct_client, notification_service, session_binding_service, shared_workspace_service, task_service, task_ticket_service
+from app.services import agent_memory_service, bridge_service, context_service, discussion_service, error_text, muse_direct_client, notification_service, rules_service, session_binding_service, shared_workspace_service, task_service, task_ticket_service
 from app.services.muse_direct_runtime.attachments import _save_vm_attachments, _stage_trigger_attachments, sniff_reply_vm_files
 from app.services.muse_direct_runtime.helpers import _add_step, _ensure_channel_session, _ensure_member, _progress_callback, _reply_rich, _send_direct
 from app.services.muse_direct_runtime.prompting import _bootstrap_hash, _build_prompt, _channel_roster, interrupted_instruction
@@ -53,6 +53,7 @@ def _prepare_run(db, run: AgentRun, agent: Agent) -> tuple[object, str, Message 
     context["read_cursor"] = read_cursor
     context["interrupted_instruction"] = interrupted_instruction(db, run)
     channel = db.get(Channel, run.channel_id)
+    context["rules"] = rules_service.prompt_layers(db, channel)
     if channel is not None and channel.channel_type == "group":
         context["shared_workspace"] = shared_workspace_service.prompt_context(db, channel, agent.id)
         context["open_tickets"] = task_ticket_service.open_tickets_summary(db, channel, agent.id)
@@ -79,19 +80,38 @@ def _member_for(db, channel_id: int, agent_id: int) -> ChannelMember | None:
     ))
 
 
-def _bootstrap_level(db, run, agent, session_key, context_hash, scope=("channel", 0)) -> str:
-    """Full for a new session/static change, context for summary-only changes."""
-    if not session_key:
-        return "full"
-    binding = session_binding_service.get_binding(db, agent.id, scope[0], scope[1] or run.channel_id)
-    if binding is None or binding.prompt_session_id != session_key:
-        return "full"
-    previous = str(binding.prompt_context_hash or "")
+def _bootstrap_level(db, run, agent, session_key, context_hash, scope=("channel", 0)):
+    """Return (level, changed_rule_layers) for this session's next prompt.
+
+    Levels: full (new session / identity change), context (dynamic context
+    moved), rules (only rule layers moved), none.  Changed layers are the
+    per-layer fingerprint diff, so only the edited layer is re-sent.
+    Synced agents carry baseline+global in their VM persona files, so a
+    first-seen session trusts those; a legacy pre-layering hash re-sends
+    all three layers once.
+    """
+    synced = getattr(agent, "persona_synced_at", None) is not None
+    binding = session_binding_service.get_binding(
+        db, agent.id, scope[0], scope[1] or run.channel_id) if session_key else None
+    previous = str(binding.prompt_context_hash or "") if binding is not None else ""
+    changed = rules_service.changed_rule_layers(previous, context_hash)
+    if not session_key or binding is None or binding.prompt_session_id != session_key:
+        if synced and not previous:
+            changed = ()
+        elif not synced:
+            changed = rules_service.RULE_LAYERS
+        return "full", changed
     if previous == context_hash:
-        return "none"
-    previous_static = previous.split(":", 1)[0]
-    current_static = context_hash.split(":", 1)[0]
-    return "context" if previous_static == current_static else "full"
+        return "none", ()
+    prev_parts = rules_service.parse_bootstrap_hash(previous)
+    curr_parts = rules_service.parse_bootstrap_hash(context_hash)
+    if prev_parts is None or curr_parts is None or prev_parts["static"] != curr_parts["static"]:
+        return "full", (changed if synced else rules_service.RULE_LAYERS)
+    if changed and prev_parts["dynamic"] != curr_parts["dynamic"]:
+        return "context", changed
+    if changed:
+        return "rules", changed
+    return "context", ()
 
 
 def _mark_bootstrap_sent(db, run, agent, session_key, context_hash, scope=("channel", 0)) -> None:
@@ -362,10 +382,11 @@ async def _prepare_prompt(db, run, agent, task, trigger, context, roster):
     )
     session_key = _prompt_session_key(agent, session_id)
     context_hash = _bootstrap_hash(agent, context, roster)
-    level = _bootstrap_level(db, run, agent, session_key, context_hash, scope)
+    level, changed_layers = _bootstrap_level(
+        db, run, agent, session_key, context_hash, scope)
     prompt = _build_prompt(
         agent, task, trigger, context, roster, discussion=discussion,
-        bootstrap_level=level,
+        bootstrap_level=level, rules_layers=changed_layers,
     )
     release_connection(db)  # prompt is built; release before attachment network work
     attachments = await asyncio.to_thread(_stage_trigger_attachments, agent, trigger)

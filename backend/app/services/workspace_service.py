@@ -144,7 +144,7 @@ def burn_persona_files(
     backup_before_burn: bool = True,
 ) -> dict:
     """Burn SOUL.md, IDENTITY.md and AGENTS.md into the Muse VM with optional pre-backup."""
-    from app.services.muse_direct_runner import DEFAULT_TEAM_RULES
+    from app.services import rules_service
 
     clean_role = (role or agent.role or "worker").strip()
     clean_label = (label or agent.display_name or agent.handle).strip()
@@ -156,7 +156,9 @@ def burn_persona_files(
     )
     to_write = {"SOUL.md": "\n\n".join(soul_parts) + "\n", "IDENTITY.md": identity}
     if write_team_rules:
-        to_write["AGENTS.md"] = f"# Muse Hub 协作规范\n\n{DEFAULT_TEAM_RULES}\n"
+        layers = rules_service.prompt_layers(db, None)
+        composed = rules_service.compose_rules(layers, selected=("system", "global"))
+        to_write["AGENTS.md"] = f"# Muse Hub 协作规范\n\n{composed}\n"
     backups: list[str] = []
     if backup_before_burn:
         for fname in to_write:
