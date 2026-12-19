@@ -11,6 +11,7 @@ FROM debian:12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    ENVIRONMENT=production \
     DEBIAN_FRONTEND=noninteractive \
     STATIC_DIR=/app/static \
     NOVNC_DIR=/usr/share/novnc \

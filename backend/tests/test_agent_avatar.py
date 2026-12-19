@@ -129,8 +129,11 @@ def test_admin_upload_and_reset(client, admin_headers, agent_factory):
     assert client.get(f"/api/agents/{me['id']}/hub-avatar").status_code == 401
 
 
-def test_team_rules_document_avatar_marker():
+def test_team_rules_document_avatar_api_first_marker_fallback():
+    assert "POST /api/agent-api/avatar" in DEFAULT_TEAM_RULES
     assert "【设置头像】" in DEFAULT_TEAM_RULES
+    assert DEFAULT_TEAM_RULES.index(
+        "POST /api/agent-api/avatar") < DEFAULT_TEAM_RULES.index("【设置头像】")
 
 
 def test_hub_set_avatar_alias_marker(client, admin_headers, agent_factory):
