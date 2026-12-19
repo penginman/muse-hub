@@ -34,6 +34,7 @@ const PERMISSION_LABELS: Record<string, string> = {
   'tickets.complete': '完成回写',
   'tickets.review': '审查任务单',
   'avatar.upload': '上传头像',
+  'rules.write': '改全局规则',
 }
 
 function normalizePermissions(raw: unknown): AgentApiPermission[] {
