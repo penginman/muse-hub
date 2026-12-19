@@ -65,7 +65,7 @@ describe('ws store 短时票据', () => {
   })
 })
 
-describe('ws store 广播 seq 游标补齐 (#31)', () => {
+describe('ws store 广播 seq 游标补齐 (#31) 与连接状态机 (#33)', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
@@ -142,5 +142,102 @@ describe('ws store 广播 seq 游标补齐 (#31)', () => {
     })
     ws.disconnect()
     expect(ws.lastSeq(7)).toBeUndefined()
+  })
+
+  async function openSocket() {
+    const ws = useWsStore()
+    await ws.connect('token')
+    const sock = FakeWebSocket.instances[FakeWebSocket.instances.length - 1]
+    sock.readyState = 1
+    sock.onopen?.()
+    return { ws, sock }
+  }
+  function frame(sock: FakeWebSocket, msg: unknown) {
+    sock.onmessage?.({ data: JSON.stringify(msg) })
+  }
+  function eventFrame(seq: number, channelId = 1) {
+    return { type: 'event', channel_id: channelId, seq, epoch: 'e1', event: { kind: 'message.created', payload: { id: seq } } }
+  }
+
+  it('状态机 idle->connecting->open->reconnecting，鉴权关闭进 closed 不重试', async () => {
+    const ws = useWsStore()
+    expect(ws.state).toBe('idle')
+    const pending = ws.connect('token')
+    expect(ws.state).toBe('connecting')
+    await pending
+    const sock = FakeWebSocket.instances[0]
+    sock.readyState = 1
+    sock.onopen?.()
+    expect(ws.state).toBe('open')
+    expect(ws.connected).toBe(true)
+    sock.onclose?.({ code: 1006 })
+    expect(ws.state).toBe('reconnecting')
+    expect(ws.connected).toBe(false)
+    ws.disconnect()
+    expect(ws.state).toBe('idle')
+
+    const { ws: ws2, sock: sock2 } = await openSocket()
+    sock2.onclose?.({ code: 4401 })
+    expect(ws2.state).toBe('closed')
+    ws2.disconnect()
+  })
+
+  it('seq 游标去重补发、跳号触发对账、markResynced 回 open', async () => {
+    const { ws, sock } = await openSocket()
+    const seen: number[] = []
+    const resyncs: number[] = []
+    ws.onEvent((ev) => seen.push(ev.seq ?? -1))
+    ws.onResyncRequired((ch) => resyncs.push(ch))
+    frame(sock, eventFrame(1))
+    frame(sock, eventFrame(2))
+    frame(sock, eventFrame(2)) // replay duplicate dropped
+    expect(seen).toEqual([1, 2])
+    expect(ws.getLastSeq(1)).toBe(2)
+    frame(sock, eventFrame(5)) // gap 3,4: held back, replay requested
+    expect(seen).toEqual([1, 2])
+    expect(resyncs).toEqual([1])
+    expect(ws.state).toBe('resyncing')
+    expect(ws.connected).toBe(true)
+    frame(sock, eventFrame(7)) // still gapped, no duplicate resync notice
+    expect(resyncs).toEqual([1])
+    for (const seq of [3, 4, 5]) frame(sock, eventFrame(seq)) // server replay
+    expect(seen).toEqual([1, 2, 3, 4, 5])
+    frame(sock, { type: 'ack', action: 'subscribe', channel_id: 1, seq: 5, epoch: 'e1' })
+    expect(ws.state).toBe('open')
+    ws.disconnect()
+  })
+
+  it('resync_required 帧触发对账回调', async () => {
+    const { ws, sock } = await openSocket()
+    const resyncs: number[] = []
+    ws.onResyncRequired((ch) => resyncs.push(ch))
+    frame(sock, { type: 'resync_required', channel_id: 3 })
+    expect(resyncs).toEqual([3])
+    expect(ws.state).toBe('resyncing')
+    ws.markResynced(3)
+    expect(ws.state).toBe('open')
+    ws.disconnect()
+  })
+
+  it('重连订阅帧带 last_seq 游标', async () => {
+    vi.useFakeTimers()
+    const { ws, sock } = await openSocket()
+    ws.subscribe(1)
+    frame(sock, eventFrame(4))
+    sock.onclose?.({ code: 1006 })
+    await vi.advanceTimersByTimeAsync(1100)
+    const sock2 = FakeWebSocket.instances[FakeWebSocket.instances.length - 1]
+    sock2.readyState = 1
+    sock2.onopen?.()
+    const frames = sock2.sent.map((f) => JSON.parse(f))
+    expect(frames).toContainEqual({ type: 'subscribe', channel_id: 1, last_seq: 4, epoch: 'e1' })
+    ws.disconnect()
+  })
+
+  it('浏览器 offline 事件进 offline 状态', async () => {
+    const { ws } = await openSocket()
+    window.dispatchEvent(new Event('offline'))
+    expect(ws.state).toBe('offline')
+    ws.disconnect()
   })
 })

@@ -257,5 +257,7 @@ export default {
   "chat.0256": "Mark all as read",
   "chat.0257": "Connection lost. Reconnecting automatically…",
   "chat.0258": "Reconnect",
-  "chat.0259": "Up to 4 files per upload; taking the first 4"
+  "chat.0259": "Up to 4 files per upload; taking the first 4",
+  "chat.0260": "You are offline. Reconnecting when the network returns…",
+  "chat.0261": "Reconnected. Catching up on missed messages…"
 } as const
