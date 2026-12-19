@@ -33,7 +33,7 @@ const historyOptions: Array<{ key: HistoryFilter; label: string }> = [
   { key: 'expired', label: i18nText("common.0014") },
 ]
 const kindOptions: Array<{ key: KindFilter; label: string }> = [
-  { key: 'all', label: i18nText("tasks.0405") },
+  { key: 'all', label: i18nText("tasks.0433") },
   { key: 'muse_native_approval', label: i18nText("tasks.0073") },
   { key: 'external_action', label: i18nText("tasks.0072") },
   { key: 'approval', label: i18nText("tasks.0071") },
@@ -159,7 +159,7 @@ function onApprovalSaved(result: { approved: boolean; saved: boolean; agentId: n
                 <span>{{ $t('tasks.0087') }}</span><span class="text-[10px] tabular-nums text-[#8A8A93]">{{ historyCount }}</span>
               </button>
             </div>
-            <select v-model="kindFilter" :aria-label="$t('tasks.0406')" class="h-8 px-2 rounded-lg border border-[#EAEAEF] bg-white text-[16px] sm:text-xs text-[#52525B] outline-none focus:border-[#C7C7D1]">
+            <select v-model="kindFilter" :aria-label="$t('tasks.0434')" class="h-8 px-2 rounded-lg border border-[#EAEAEF] bg-white text-[16px] sm:text-xs text-[#52525B] outline-none focus:border-[#C7C7D1]">
               <option v-for="opt in kindOptions" :key="opt.key" :value="opt.key">{{ opt.label }}</option>
             </select>
             <div v-if="view === 'history'" class="flex items-center gap-1 overflow-x-auto no-scrollbar" role="group" :aria-label="$t('common.6818')">

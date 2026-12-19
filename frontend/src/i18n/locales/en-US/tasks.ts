@@ -430,5 +430,7 @@ export default {
   "tasks.0429": "Unassigned",
   "tasks.0430": "Updated",
   "tasks.0431": "Review note (for returns)",
-  "tasks.0432": "Refresh tickets"
+  "tasks.0432": "Refresh tickets",
+  "tasks.0433": "All types",
+  "tasks.0434": "Filter by approval type"
 } as const

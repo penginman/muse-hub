@@ -137,5 +137,10 @@ export default {
   "layout.0136": "Revoke token",
   "layout.0137": "Confirm rotate?",
   "layout.0138": "Confirm revoke?",
-  "layout.0139": "Cancel"
+  "layout.0139": "Cancel",
+  "layout.0140": "Your session has expired. Please sign in again.",
+  "layout.0141": "Clear search",
+  "layout.0142": "No unread conversations",
+  "layout.0143": "No matching groups or agents",
+  "layout.0144": "Show all"
 } as const

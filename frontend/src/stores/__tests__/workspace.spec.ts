@@ -99,4 +99,37 @@ describe('workspace store 部分失败容错', () => {
     expect(store.channels[0].members[0].custom_avatar_url).toBe('/api/agents/3/custom-avatar?v=2')
     expect(store.channels[0].members[1].custom_avatar_url).toBeNull()
   })
+
+  it('删除消息和清空频道同步缓存，切回不诈尸', async () => {
+    const msg = { id: 1, sender_name: 'a', content: 'hi' } as never
+    channelApi.listMessages.mockResolvedValue({ items: [msg], has_more: false })
+    taskApi.list.mockResolvedValue({ items: [] })
+    channelApi.getContext.mockResolvedValue(null)
+    interactionApi.list.mockResolvedValue({ items: [] })
+    const store = useWorkspaceStore()
+    await store.selectChannel(1)
+    store.handleWsEvent({ channel_id: 1, kind: 'message.deleted', payload: { id: 1 } })
+    expect(store.messages).toEqual([])
+    const back = store.selectChannel(1)
+    expect(store.messages).toEqual([])
+    await back
+    store.upsertMessage(1, msg)
+    store.handleWsEvent({ channel_id: 1, kind: 'channel.cleared', payload: {} })
+    expect(store.messages).toEqual([])
+    expect(store.hasMoreMessages).toBe(false)
+  })
+
+  it('首次切入未缓存频道时 loadingMessages 为 true，拉取完自动为 false', async () => {
+    let resolve!: (v: { items: never[]; has_more: boolean }) => void
+    channelApi.listMessages.mockReturnValue(new Promise((r) => { resolve = r }))
+    taskApi.list.mockResolvedValue({ items: [] })
+    channelApi.getContext.mockResolvedValue(null)
+    interactionApi.list.mockResolvedValue({ items: [] })
+    const store = useWorkspaceStore()
+    const pending = store.selectChannel(2)
+    expect(store.loadingMessages).toBe(true)
+    resolve({ items: [], has_more: false })
+    await pending
+    expect(store.loadingMessages).toBe(false)
+  })
 })

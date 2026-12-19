@@ -102,7 +102,7 @@ describe('ApprovalCenterView 行级防连点与失败恢复', () => {
     })
     expect(wrapper.text()).toContain('发布上线')
 
-    const select = wrapper.find(`select[aria-label="${t('tasks.0406')}"]`)
+    const select = wrapper.find(`select[aria-label="${t('tasks.0434')}"]`)
     await select.setValue('external_action')
 
     expect(wrapper.text()).toContain('安全登录卡 A')

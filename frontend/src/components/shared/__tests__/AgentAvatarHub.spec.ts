@@ -6,17 +6,15 @@ import AgentCard from '@/components/agents/AgentCard.vue'
 import { extractHubAvatarUrl } from '@/api/agentAvatar'
 import type { AgentOut } from '@/types/muse'
 
-const { loadAgentAvatar, loadHubAvatarUrl, uploadHubAvatar, resetHubAvatar } = vi.hoisted(() => ({
+const { loadAgentAvatar, loadHubAvatarUrl, loadAvatarThumbnail, loadAvatarVideo, uploadHubAvatar, resetHubAvatar } = vi.hoisted(() => ({
   loadAgentAvatar: vi.fn(),
   loadHubAvatarUrl: vi.fn(),
+  loadAvatarThumbnail: vi.fn(async () => new Blob(['img'])),
+  loadAvatarVideo: vi.fn(async () => new Blob(['vid'])),
   uploadHubAvatar: vi.fn(),
   resetHubAvatar: vi.fn(),
 }))
-vi.mock('@/composables/useAgentAvatars', () => ({ loadAgentAvatar, loadHubAvatarUrl }))
-vi.mock('@/api/voiceAvatarDiag', () => ({
-  avatarThumbnail: vi.fn(async () => new Blob(['img'])),
-  avatarVideo: vi.fn(async () => new Blob(['vid'])),
-}))
+vi.mock('@/composables/useAgentAvatars', () => ({ loadAgentAvatar, loadHubAvatarUrl, loadAvatarThumbnail, loadAvatarVideo }))
 vi.mock('@/api/agentAvatar', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/api/agentAvatar')>()
   return { ...original, uploadHubAvatar, resetHubAvatar }

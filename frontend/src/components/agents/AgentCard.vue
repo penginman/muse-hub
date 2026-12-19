@@ -37,7 +37,15 @@ const avatarTone = computed(() => [
   'bg-[#EFECF6] text-[#433075] dark:bg-[#252033] dark:text-[#DDD6FE]',
   'bg-[#EAF0F6] text-[#1D3E63] dark:bg-[#1C2533] dark:text-[#BFDBFE]',
 ][props.agent.id % 5])
-const transportText = computed(() => isDirect.value ? (props.agent.approval_policy === 'yolo' ? i18nText("agents.0058") : i18nText("agents.0059")) : props.agent.transport)
+const transportText = computed(() => {
+  if (isDirect.value) return props.agent.approval_policy === 'yolo' ? i18nText('agents.0058') : i18nText('agents.0059')
+  if (props.agent.transport === 'hosted') return i18nText('agents.0926')
+  if (props.agent.transport === 'external_mcp') return 'MCP'
+  if (props.agent.transport === 'external_poll') return 'Poll'
+  if (props.agent.transport === 'external_ws') return 'WebSocket'
+  return props.agent.transport
+})
+const apiKeyText = computed(() => props.agent.has_llm_api_key ? i18nText('agents.0927') : i18nText('agents.0928'))
 
 function pick(action: 'login' | 'edit' | 'browse') {
   menuOpen.value = false
@@ -52,7 +60,7 @@ function pick(action: 'login' | 'edit' | 'browse') {
     <div class="flex items-start justify-between gap-2">
       <div class="flex items-center gap-3 min-w-0">
         <div class="relative w-10 h-10 shrink-0">
-          <AgentAvatar :agent-id="agent.id" :name="agent.display_name" :tone-class="avatarTone" :agent-status="agent.status" :agent-step="agent.current_step" :agent-progress="agent.progress" :custom-avatar-url="agent.custom_avatar_url" class="w-10 h-10 rounded-xl text-[13px] font-semibold ring-1 ring-black/[0.06]" />
+          <AgentAvatar :agent-id="agent.id" :name="agent.display_name" :tone-class="avatarTone" :agent-status="agent.status" :agent-step="agent.current_step" :agent-progress="agent.progress" :custom-avatar-url="agent.custom_avatar_url" :enable-native="isDirect" class="w-10 h-10 rounded-xl text-[13px] font-semibold ring-1 ring-black/[0.06]" />
           <span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-white" :class="statusBadge.dot" />
         </div>
         <div class="min-w-0">
@@ -88,6 +96,7 @@ function pick(action: 'login' | 'edit' | 'browse') {
 
     <div class="flex items-center gap-1.5 text-[11px] text-[#8A8A93]">
       <span>{{ transportText }}</span>
+      <span v-if="!isDirect && agent.transport === 'hosted'" class="text-[#A1A1AA]">· {{ apiKeyText }}</span>
       <span class="text-[#D4D4D8]">·</span>
       <span>{{ agent.muse_proxy_url ? $t('agents.0063') : $t('agents.0064') }}</span>
       <span v-if="!isDirect && agent.transport === 'hosted' && agent.model_id" class="ml-1 max-w-[140px] truncate rounded-full bg-[#ECFDF5] px-2 py-0.5 font-mono text-[10.5px] text-[#047857]">{{ agent.model_id }}</span>

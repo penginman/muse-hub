@@ -74,7 +74,7 @@ async function onPasswordless() {
       </div>
 
       <p v-if="authNotice === 'expired'" role="status" class="text-xs text-[#92400E] bg-[#FEF3C7] border border-[#FDE68A] px-3 py-2 rounded-lg">
-        {{ $t('layout.0076') }}
+        {{ $t('layout.0140') }}
       </p>
 
       <form class="space-y-4" @submit.prevent="onSubmit">

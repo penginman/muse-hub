@@ -1,14 +1,14 @@
 <script setup lang="ts">import { t as i18nText } from '@/i18n'
 
 import { computed, ref, watch } from 'vue'
-import { Search, Plus, Users, KeyRound, Settings2, Bot, Command } from 'lucide-vue-next'
+import { Search, Plus, Users, KeyRound, Settings2, Bot, Command, X } from 'lucide-vue-next'
 import type { AgentOut, ChannelOut } from '@/types/muse'
 import { useScrollRestore } from '@/composables/useScrollRestore'
 import { useClientPager } from '@/composables/useClientPager'
 import ListPager from '@/components/shared/ListPager.vue'
 import AgentAvatar from '@/components/shared/AgentAvatar.vue'
 import SkeletonList from '@/components/shared/SkeletonList.vue'
-import { agentStatusMeta } from '@/utils/chatComposer'
+import { agentStatusMeta, alertTag, avatarTone, statusDotClass, statusLabel } from '@/utils/chatComposer'
 const props = defineProps<{
   channels: ChannelOut[]
   agents: AgentOut[]
@@ -106,28 +106,13 @@ const filteredAgents = computed(() => {
 const groupPager = useClientPager(groupChannels, 12), agentPager = useClientPager(filteredAgents, 12)
 watch([search, filterTab, unreadOnly], () => { groupPager.reset(); agentPager.reset() })
 
-function statusDotClass(status: AgentOut['status']): string {
-  if (status === 'working' || status === 'thinking' || status === 'discussing') return 'bg-[#2563EB] breathe'
-  if (status === 'waiting_human') return 'bg-[#F59E0B] breathe'
-  if (status === 'auth_expired') return 'bg-[#EF4444] breathe'
-  if (status === 'idle') return 'bg-[#10B981]'
-  return 'bg-[#D4D4D8]'
-}
-
-function alertTag(a: AgentOut): string {
-  if (a.status === 'auth_expired') return i18nText("layout.0042")
-  if (a.status === 'pending_handshake') return i18nText("layout.0043")
-  if (a.transport === 'muse_direct' && a.approval_policy === 'yolo') return 'YOLO'
-  return ''
-}
-
-function statusLabel(a: AgentOut): string {
-  if (a.status === 'offline') return i18nText("agents.0056")
-  if (a.status === 'auth_expired') return i18nText("layout.0044")
-  if (a.status === 'pending_handshake') return i18nText("layout.0045")
-  if (a.status === 'idle') return i18nText("layout.0046")
-  return agentStatusMeta(a.status).label
-}
+const listEmpty = computed(() => {
+  const noGroups = groupChannels.value.length === 0
+  const noAgents = filteredAgents.value.length === 0
+  if (filterTab.value === 'group') return noGroups
+  if (filterTab.value === 'dm') return noAgents
+  return noGroups && noAgents
+})
 
 function agentPreview(a: AgentOut): string {
   if (a.status === 'auth_expired') return i18nText("layout.0047")
@@ -136,17 +121,6 @@ function agentPreview(a: AgentOut): string {
   const dm = dmChannelByAgent.value.get(a.id)
   if (dm && props.lastPreviewByChannel[dm.id]) return props.lastPreviewByChannel[dm.id]
   return a.status === 'idle' ? i18nText("agents.0057") : agentStatusMeta(a.status).label
-}
-
-function avatarTone(seed: number): string {
-  const palette = [
-    'bg-[#ECEEF2] text-[#27272A] dark:bg-[#24262E] dark:text-[#E4E4E7]',
-    'bg-[#EBF2EE] text-[#1F4A37] dark:bg-[#1C2A24] dark:text-[#A7F3D0]',
-    'bg-[#F3EFE9] text-[#614223] dark:bg-[#2B241C] dark:text-[#FDE68A]',
-    'bg-[#EFECF6] text-[#433075] dark:bg-[#252033] dark:text-[#DDD6FE]',
-    'bg-[#EAF0F6] text-[#1D3E63] dark:bg-[#1C2533] dark:text-[#BFDBFE]',
-  ]
-  return palette[seed % palette.length]
 }
 </script>
 
@@ -161,6 +135,9 @@ function avatarTone(seed: number): string {
           :placeholder="$t('common.3976')"
           class="bg-transparent w-full text-[16px] sm:text-xs text-[#111113] placeholder:text-[#8A8A93] focus:outline-none"
         />
+        <button v-if="search.trim()" type="button" :aria-label="$t('layout.0141')" :title="$t('layout.0141')" class="w-5 h-5 rounded-md shrink-0 pressable flex items-center justify-center text-[#8A8A93] hover:text-[#111113] hover:bg-black/[0.05]" @click="search = ''">
+          <X class="w-3 h-3" />
+        </button>
       </div>
       <button
         :title="$t('common.3308')"
@@ -207,6 +184,10 @@ function avatarTone(seed: number): string {
     <div ref="listRef" class="flex-1 overflow-y-auto feishu-scroll px-2 py-2 space-y-0.5">
       <SkeletonList v-if="loading" :rows="9" />
       <template v-else>
+      <div v-if="listEmpty" class="px-3 py-10 flex flex-col items-center gap-2.5 text-center">
+        <p class="text-[12.5px] text-[#8A8A93]">{{ unreadOnly && !search.trim() ? $t('layout.0142') : $t('layout.0143') }}</p>
+        <button type="button" class="h-8 px-3 rounded-lg bg-[#ECECEF] text-[12px] text-[#111113] pressable hover:bg-[#E2E2E6]" @click="search = ''; unreadOnly = false">{{ $t('layout.0144') }}</button>
+      </div>
       <template v-if="filterTab === 'all' || filterTab === 'group'">
         <button
           v-for="ch in groupPager.items.value"
@@ -247,7 +228,7 @@ function avatarTone(seed: number): string {
           @click="saveListScroll(); emit('openDm', a.id)"
         >
           <div class="relative shrink-0">
-            <AgentAvatar :agent-id="a.id" :name="a.handle" :tone-class="a.status === 'pending_handshake' ? 'bg-[#E4E4E8] text-[#71717A]' : avatarTone(a.id + 2)" :agent-status="a.status" :agent-step="a.current_step" :agent-progress="a.progress" :custom-avatar-url="a.custom_avatar_url" class="w-9 h-9 rounded-full text-[11px] font-semibold ring-1 ring-black/[0.05]" />
+            <AgentAvatar :agent-id="a.id" :name="a.handle" :tone-class="a.status === 'pending_handshake' ? 'bg-[#E4E4E8] text-[#71717A]' : avatarTone(a.id + 2)" :agent-status="a.status" :agent-step="a.current_step" :agent-progress="a.progress" :custom-avatar-url="a.custom_avatar_url" :enable-native="a.transport === 'muse_direct'" class="w-9 h-9 rounded-full text-[11px] font-semibold ring-1 ring-black/[0.05]" />
             <span class="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-[#F7F7F8] dark:ring-[#16171B]" :class="statusDotClass(a.status)" :title="statusLabel(a)" />
           </div>
           <div class="min-w-0 flex-1">

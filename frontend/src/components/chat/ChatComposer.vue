@@ -189,7 +189,7 @@ async function uploadFiles(files: FileList | File[]) {
   const list = Array.from(files)
   const channelId = props.channel?.id
   if (!list.length || !channelId || uploading.value) return
-  if (list.length > 4) emit('toast', { text: i18nText('chat.0250'), tone: 'info' })
+  if (list.length > 4) emit('toast', { text: i18nText('chat.0259'), tone: 'info' })
   uploads.value.add(channelId)
   emit('toast', { text: i18nText("chat.0117", { 0: Math.min(list.length, 4) }), tone: 'info' })
   try {

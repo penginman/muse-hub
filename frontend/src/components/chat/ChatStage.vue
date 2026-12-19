@@ -163,8 +163,8 @@ async function onFileDrop(evt: DragEvent) {
     />
 
     <div v-if="ws.reconnecting" class="flex items-center justify-center gap-2 border-b border-[#FDE68A] bg-[#FEF3C7] px-3 py-1 text-[11px] text-[#92400E]">
-      {{ $t('chat.0248') }}
-      <button type="button" class="font-semibold underline underline-offset-2" @click="ws.reconnectNow()">{{ $t('chat.0249') }}</button>
+      {{ $t('chat.0257') }}
+      <button type="button" class="font-semibold underline underline-offset-2" @click="ws.reconnectNow()">{{ $t('chat.0258') }}</button>
     </div>
 
     <ChatSearchBar v-if="searchOpen" v-model="searchQuery" :total="searchMatches.length" :cursor="matchCursor" @step="stepSearch" @close="closeSearch" />

@@ -227,4 +227,32 @@ describe('ChatComposer 输入与多频道隔离', () => {
     saveComposerDrafts({})
     expect(localStorage.getItem(COMPOSER_DRAFTS_KEY)).toBeNull()
   })
+
+  it('发送失败回调 onFail 立即解除发送锁，且不再触发 15 秒超时提示', async () => {
+    vi.useFakeTimers()
+    const wrapper = mount(ChatComposer, { props: { channel: channel(1), channelMembers: [agent] } })
+    await wrapper.get('textarea').setValue('待解锁草稿')
+    await wrapper.get('[aria-label="发送消息"]').trigger('click')
+    expect(wrapper.get('[aria-label="发送消息"]').attributes('disabled')).toBeDefined()
+    const payload = (wrapper.emitted('send') as unknown[][])[0][0] as { onFail?: () => void }
+    expect(typeof payload.onFail).toBe('function')
+    payload.onFail!()
+    await flushPromises()
+    expect(wrapper.get('[aria-label="发送消息"]').attributes('disabled')).toBeUndefined()
+    vi.advanceTimersByTime(15000)
+    await flushPromises()
+    expect(wrapper.emitted('toast')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('一次选择 5 个文件时提示上限并只上传前 4 个', async () => {
+    const wrapper = mount(ChatComposer, { props: { channel: channel(1), channelMembers: [agent] } })
+    const files = ['a', 'b', 'c', 'd', 'e'].map((name) => new File(['x'], `${name}.png`, { type: 'image/png' }))
+    await (wrapper.vm as unknown as { uploadFiles: (f: File[]) => Promise<void> }).uploadFiles(files)
+    await flushPromises()
+    expect(upload).toHaveBeenCalledTimes(4)
+    const firstToast = (wrapper.emitted('toast') as unknown[][])[0][0] as { text: string }
+    expect(firstToast.text).toBe('单次最多上传 4 个文件，已取前 4 个')
+    wrapper.unmount()
+  })
 })

@@ -4,6 +4,7 @@ import FeishuCard from '@/components/shared/FeishuCard.vue'
 import MessageBubble from '@/components/chat/MessageBubble.vue'
 import AgentAvatar from '@/components/shared/AgentAvatar.vue'
 import ChatScrollControls from '@/components/chat/ChatScrollControls.vue'
+import SkeletonList from '@/components/shared/SkeletonList.vue'
 import YoloNoticePill from '@/components/shared/YoloNoticePill.vue'
 import OnboardingGuideCard from '@/components/chat/OnboardingGuideCard.vue'
 import { formatChatTime, formatDateDivider, localDayKey } from '@/utils/chatTime'
@@ -18,6 +19,7 @@ const props = defineProps<{
   ownerName: string
   hasMoreMessages?: boolean
   loadingOlder?: boolean
+  loadingMessages?: boolean
   highlightedMsgId?: number | null
 }>()
 
@@ -33,11 +35,11 @@ const emit = defineEmits<{
   (e: 'deleteMessage', messageId: number): void
   (e: 'createTaskFromMessage', msg: MessageOut): void
   (e: 'respondInteraction', payload: { id: number; action: 'approve' | 'reject' | 'continue' | 'decide'; choice_id?: string; note?: string; pin?: string }): void
+  (e: 'openCloud', payload: { agentId: number; url: string }): void
   (e: 'quote', payload: { sender: string; content: string }): void
   (e: 'previewImage', url: string): void
   (e: 'previewVideo', payload: { url: string; filename: string }): void
 }>()
-
 const feedRef = ref<HTMLElement | null>(null)
 const listRef = ref<HTMLElement | null>(null)
 const isNearBottom = ref(true)
@@ -218,12 +220,13 @@ defineExpose({ scrollToBottom, jumpToMessage, firstVisibleId: () => firstVisible
           </button>
         </div>
         <OnboardingGuideCard
-          v-if="messages.length === 0"
+          v-if="messages.length === 0 && !loadingMessages"
           :agents="agents"
           @add-agent="emit('openAddAgent')"
           @open-vm="emit('openVmScreen')"
           @go-roles="emit('goRoles')"
         />
+        <SkeletonList v-else-if="loadingMessages && messages.length === 0" :rows="4" />
 
         <template v-for="(msg, idx) in messages" :key="msg.id">
           <div v-if="showDateDivider(idx)" class="flex items-center justify-center py-3">
@@ -247,7 +250,7 @@ defineExpose({ scrollToBottom, jumpToMessage, firstVisibleId: () => firstVisible
           >
             <AgentAvatar
               v-if="!isGrouped(idx) && msg.sender_type === 'agent' && msg.sender_id"
-              :agent-id="msg.sender_id" :name="agentDisplayLabel(msg)" :agent-status="msg.sender_id ? agentById.get(msg.sender_id)?.status : null" :agent-step="msg.sender_id ? agentById.get(msg.sender_id)?.current_step : null" :agent-progress="msg.sender_id ? agentById.get(msg.sender_id)?.progress : null" :custom-avatar-url="msg.sender_id ? agentById.get(msg.sender_id)?.custom_avatar_url : null"
+              :agent-id="msg.sender_id" :name="agentDisplayLabel(msg)" :agent-status="msg.sender_id ? agentById.get(msg.sender_id)?.status : null" :agent-step="msg.sender_id ? agentById.get(msg.sender_id)?.current_step : null" :agent-progress="msg.sender_id ? agentById.get(msg.sender_id)?.progress : null" :custom-avatar-url="msg.sender_id ? agentById.get(msg.sender_id)?.custom_avatar_url : null" :enable-native="msg.sender_id ? agentById.get(msg.sender_id)?.transport === 'muse_direct' : false"
               tone-class="bg-[#ECEEF2] text-[#27272A] ring-1 ring-black/[0.06]"
               class="w-7 h-7 rounded-full text-[11px] font-semibold mt-0.5"
             />
@@ -268,7 +271,7 @@ defineExpose({ scrollToBottom, jumpToMessage, firstVisibleId: () => firstVisible
                 <span class="tabular-nums shrink-0">{{ formatChatTime(msg.created_at) }}</span>
               </div>
 
-              <FeishuCard v-if="msg.msg_type === 'approval' && interactionByMessageId.get(msg.id)" :interaction="interactionByMessageId.get(msg.id)" @respond="emit('respondInteraction', $event)" />
+              <FeishuCard v-if="msg.msg_type === 'approval' && interactionByMessageId.get(msg.id)" :interaction="interactionByMessageId.get(msg.id)" @respond="emit('respondInteraction', $event)" @open-cloud="emit('openCloud', $event)" />
               <FeishuCard
                 v-else-if="msg.msg_type === 'task_card' && msg.task_id && taskById.get(msg.task_id)"
                 :task="taskById.get(msg.task_id)"

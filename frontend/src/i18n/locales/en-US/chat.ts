@@ -254,5 +254,8 @@ export default {
   "chat.0253": "{0} unread @admin mentions",
   "chat.0254": "@admin mentions",
   "chat.0255": "Discussing @ mentions? Use \@handle or `code` so nobody is triggered",
-  "chat.0256": "Mark all as read"
+  "chat.0256": "Mark all as read",
+  "chat.0257": "Connection lost. Reconnecting automatically…",
+  "chat.0258": "Reconnect",
+  "chat.0259": "Up to 4 files per upload; taking the first 4"
 } as const

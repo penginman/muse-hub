@@ -36,8 +36,8 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { avatarThumbnail, avatarVideo, type AvatarState } from '@/api/voiceAvatarDiag'
-import { loadAgentAvatar, loadHubAvatarUrl } from '@/composables/useAgentAvatars'
+import type { AvatarState } from '@/api/voiceAvatarDiag'
+import { loadAgentAvatar, loadAvatarThumbnail, loadAvatarVideo, loadHubAvatarUrl } from '@/composables/useAgentAvatars'
 import { avatarMotionEnabled } from '@/composables/useAvatarMotion'
 import type { AgentStatus } from '@/types/agents'
 import { avatarSceneAssetId, resolveAvatarScene } from '@/utils/avatarScene'
@@ -50,6 +50,7 @@ const props = withDefaults(defineProps<{
   agentStep?: string | null
   agentProgress?: number | null
   customAvatarUrl?: string | null
+  enableNative?: boolean
 }>(), {
   name: '',
   toneClass: '',
@@ -57,6 +58,7 @@ const props = withDefaults(defineProps<{
   agentStep: null,
   agentProgress: null,
   customAvatarUrl: null,
+  enableNative: true,
 })
 
 const avatar = ref<AvatarState | null>(null)
@@ -97,6 +99,7 @@ function releaseMedia(): void {
 }
 
 async function refreshMedia(): Promise<void> {
+  if (!props.enableNative) return
   const seq = ++mediaSeq
   const p = previewAsset.value
   const v = videoAsset.value
@@ -106,7 +109,7 @@ async function refreshMedia(): Promise<void> {
       nextPreview = previewUrl.value
     } else {
       try {
-        const blob = await avatarThumbnail(props.agentId, p.preview_path)
+        const blob = await loadAvatarThumbnail(props.agentId, p.preview_path)
         if (seq !== mediaSeq) return
         nextPreview = URL.createObjectURL(blob)
         previewKey = p.preview_path
@@ -125,7 +128,7 @@ async function refreshMedia(): Promise<void> {
     return
   }
   try {
-    const blob = await avatarVideo(props.agentId, v.video_path)
+    const blob = await loadAvatarVideo(props.agentId, v.video_path)
     if (seq !== mediaSeq) return
     const nextVideo = URL.createObjectURL(blob)
     const previousVideo = videoUrl.value
@@ -140,6 +143,7 @@ async function load(): Promise<void> {
   mediaSeq += 1
   previewKey = ''
   releaseMedia()
+  if (!props.enableNative) return
   const next = await loadAgentAvatar(props.agentId)
   if (seq !== requestSeq || !next) return
   avatar.value = next
@@ -156,7 +160,7 @@ async function loadHubAvatar(): Promise<void> {
   } catch { /* fall back to native avatar */ }
 }
 
-watch(() => props.agentId, load, { immediate: true })
+watch([() => props.agentId, () => props.enableNative], load, { immediate: true })
 watch(() => [props.agentId, props.customAvatarUrl] as const, loadHubAvatar, { immediate: true })
 watch(avatarMotionEnabled, refreshMedia)
 watch(scene, () => { if (avatar.value) void refreshMedia() })

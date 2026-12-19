@@ -29,6 +29,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const messages = ref<MessageOut[]>([])
   const hasMoreMessages = ref(false)
   const loadingOlderMessages = ref(false)
+  const loadingMessages = ref(false)
   const initialLoading = ref(true)
   const tasks = ref<TaskOut[]>([])
   const museNativeTasks = ref<MuseNativeTaskOut[]>([])
@@ -126,7 +127,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       if (!isCurrent()) return
       messages.value = res.items
       hasMoreMessages.value = Boolean(res.has_more)
-    }).catch(() => {})
+      loadingMessages.value = false
+    }).catch(() => {
+      if (isCurrent()) loadingMessages.value = false
+    })
     const taskPromise = taskApi.list(channelId, 1, 50).then((res) => {
       if (isCurrent()) tasks.value = res.items
     }).catch(() => {
@@ -172,12 +176,47 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       const cached = messagesByChannel.get(channelId)
       messages.value = cached ? [...cached.items] : []
       hasMoreMessages.value = cached ? cached.hasMore : false
+      loadingMessages.value = !cached
       tasks.value = []
       contextBundle.value = null
       museNativeTasks.value = []
     }
     useWsStore().subscribe(channelId)
     await loadActiveChannelData(channelId)
+  }
+
+  function upsertMessage(channelId: number, msg: MessageOut) {
+    const cached = messagesByChannel.get(channelId)
+    if (!cached && channelId !== activeChannelId.value) return
+    const items = cached ? [...cached.items] : [...messages.value]
+    const idx = items.findIndex((m) => m.id === msg.id)
+    if (idx === -1) items.push(msg)
+    else items[idx] = msg
+    messagesByChannel.set(channelId, {
+      items,
+      hasMore: cached ? cached.hasMore : hasMoreMessages.value,
+    })
+    if (channelId === activeChannelId.value) messages.value = [...items]
+  }
+
+  function removeMessage(channelId: number, messageId: number) {
+    const cached = messagesByChannel.get(channelId)
+    if (cached) messagesByChannel.set(channelId, { ...cached, items: cached.items.filter((m) => m.id !== messageId) })
+    if (channelId === activeChannelId.value) messages.value = messages.value.filter((m) => m.id !== messageId)
+  }
+
+  function clearChannelMessages(channelId: number) {
+    const cached = messagesByChannel.get(channelId)
+    if (cached) messagesByChannel.set(channelId, { items: [], hasMore: false })
+    if (channelId === activeChannelId.value) {
+      messages.value = []
+      hasMoreMessages.value = false
+    }
+    delete lastPreviewByChannel.value[channelId]
+  }
+
+  function dropChannelCache(channelId: number) {
+    messagesByChannel.delete(channelId)
   }
 
   async function openDmWithAgent(agentId: number) {
@@ -217,17 +256,16 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
     if (kind === 'message.updated') {
       const msg = payload as unknown as MessageOut
-      const idx = messages.value.findIndex((m) => m.id === msg.id)
-      if (idx !== -1) messages.value[idx] = msg
+      upsertMessage(chId, msg)
       return
     }
     if (kind === 'message.deleted') {
       const delId = Number(payload.id || payload.message_id)
-      messages.value = messages.value.filter((m) => m.id !== delId)
+      removeMessage(chId, delId)
       return
     }
-    if (kind === 'channel.cleared' && chId === activeChannelId.value) {
-      messages.value = []
+    if (kind === 'channel.cleared') {
+      clearChannelMessages(chId)
       return
     }
     if (kind === 'agent.handshaked') {
@@ -333,14 +371,16 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       unsubReconnect()
       unsubReconnect = null
     }
+    messagesByChannel.clear()
+    loadingMessages.value = false
     useWsStore().disconnect(true)
   }
 
   return {
-    channels, agents, activeChannelId, activeChannel, messages, hasMoreMessages, loadingOlderMessages, initialLoading,
+    channels, agents, activeChannelId, activeChannel, messages, hasMoreMessages, loadingOlderMessages, loadingMessages, initialLoading,
     tasks, museNativeTasks, museNativeLoading, interactions, contextBundle, unreadByChannel, lastPreviewByChannel,
     toasts, latestHandshakedAgentId, pendingInteractions, totalUnread, onlineAgentCount, pushToast, refreshAll,
     loadActiveChannelData, loadOlderMessages, loadMuseNativeTasks, selectChannel, openDmWithAgent, bindRealtime, handleWsEvent,
-    teardownRealtime,
+    teardownRealtime, upsertMessage, removeMessage, clearChannelMessages, dropChannelCache,
   }
 })

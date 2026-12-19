@@ -64,6 +64,7 @@ const addAgentOpen = ref(false)
 const editingAgent = ref<AgentOut | null>(null)
 const cloudLoginAgent = ref<AgentOut | null>(null)
 const cloudLoginMode = ref<'login' | 'browse'>('login')
+const cloudLoginStartUrl = ref<string | undefined>(undefined)
 const vmScreenAgent = ref<AgentOut | null>(null)
 const workspaceFilesAgent = ref<AgentOut | null>(null)
 const settingsOpen = ref(false)
@@ -98,10 +99,19 @@ useNativeRealtimeRefresh(realtimeAgentId, () => {
   void store.loadMuseNativeTasks()
 })
 
-function openCloudBrowser(agent: AgentOut, mode: 'login' | 'browse') {
+function openCloudBrowser(agent: AgentOut, mode: 'login' | 'browse', startUrl?: string) {
   vmScreenAgent.value = null
   cloudLoginMode.value = mode
+  cloudLoginStartUrl.value = startUrl
   cloudLoginAgent.value = agent
+}
+function openCredentialCardInCloud(payload: { agentId: number; url: string }) {
+  const agent = store.agents.find((item) => item.id === payload.agentId)
+  if (agent) {
+    openCloudBrowser(agent, 'browse', payload.url)
+    return
+  }
+  store.pushToast(i18nText('settings.0087'), 'error')
 }
 function openActiveChannelVm(agentId?: number) {
   const target = agentId ? directAgents.value.find((a) => a.id === agentId) : null
@@ -199,7 +209,7 @@ async function onLogout() { if (await confirmDialog(i18nText("layout.0027"))) on
         <div class="min-h-0 w-full md:w-auto" :class="mobileChatDetailOpen ? 'hidden md:flex' : 'flex'">
           <SessionListPane :channels="store.channels" :agents="store.agents" :active-channel-id="store.activeChannelId" :unread-by-channel="store.unreadByChannel" :last-preview-by-channel="store.lastPreviewByChannel" :online-count="store.onlineAgentCount" :loading="store.initialLoading" @select-channel="selectChannelFromList" @open-dm="openDmAndSwitch" @open-palette="paletteOpen = true" @open-create-channel="channelModalMode = 'create'; channelModalOpen = true" @open-add-agent="openCreateAgent" @edit-credentials="openEditCredentials" />
         </div>
-        <ChatStage ref="chatStageRef" :class="mobileChatDetailOpen ? '' : 'max-md:hidden'" :channel="store.activeChannel" :messages="store.messages" :agents="store.agents" :tasks="store.tasks" :interactions="store.interactions" :owner-name="auth.user?.username || 'Owner'" :has-more-messages="store.hasMoreMessages" :loading-older="store.loadingOlderMessages" @send="actions.onSendMessage" @load-older="store.loadOlderMessages()" @toggle-mute="actions.onToggleMute" @toggle-drawer="drawerOpen = !drawerOpen" @open-activity="drawerOpen = true; rightTab = 'native'" @toggle-mobile-nav="mobileChatDetailOpen = false" @back-to-list="mobileChatDetailOpen = false" @open-add-member="channelModalMode = 'members'; channelModalOpen = true" @open-add-agent="openCreateAgent" @go-roles="activeNav = 'roles'" @open-vm-screen="openActiveChannelVm" @create-task-from-message="openTaskFromMessage" @open-create-task="taskDraft = null; taskModalOpen = true" @open-secret="secretModalOpen = true" @stop-generating="actions.onStopGenerating" @clear-channel="actions.onClearChannel" @delete-channel="actions.onDeleteChannel" @choose-option="actions.onChooseOption" @pin-message="actions.onPinMessage" @delete-message="actions.onDeleteMessage" @retry-message="actions.onRetryMessage" @toast="store.pushToast($event.text, $event.tone)" @respond-interaction="actions.onRespondInteraction" />
+        <ChatStage ref="chatStageRef" :class="mobileChatDetailOpen ? '' : 'max-md:hidden'" :channel="store.activeChannel" :messages="store.messages" :agents="store.agents" :tasks="store.tasks" :interactions="store.interactions" :owner-name="auth.user?.username || 'Owner'" :has-more-messages="store.hasMoreMessages" :loading-older="store.loadingOlderMessages" :loading-messages="store.loadingMessages" @send="actions.onSendMessage" @load-older="store.loadOlderMessages()" @toggle-mute="actions.onToggleMute" @toggle-drawer="drawerOpen = !drawerOpen" @open-activity="drawerOpen = true; rightTab = 'native'" @toggle-mobile-nav="mobileChatDetailOpen = false" @back-to-list="mobileChatDetailOpen = false" @open-add-member="channelModalMode = 'members'; channelModalOpen = true" @open-add-agent="openCreateAgent" @go-roles="activeNav = 'roles'" @open-vm-screen="openActiveChannelVm" @create-task-from-message="openTaskFromMessage" @open-create-task="taskDraft = null; taskModalOpen = true" @open-secret="secretModalOpen = true" @stop-generating="actions.onStopGenerating" @clear-channel="actions.onClearChannel" @delete-channel="actions.onDeleteChannel" @choose-option="actions.onChooseOption" @pin-message="actions.onPinMessage" @delete-message="actions.onDeleteMessage" @retry-message="actions.onRetryMessage" @toast="store.pushToast($event.text, $event.tone)" @respond-interaction="actions.onRespondInteraction" @open-cloud="openCredentialCardInCloud" />
         <div v-if="drawerOpen" class="fixed inset-0 bg-black/30 backdrop-blur-[1px] z-30 lg:hidden animate-fade" @click="drawerOpen = false" />
         <RightDrawer :open="drawerOpen" :loading="store.initialLoading" :active-tab="rightTab" :channel-id="store.activeChannelId" :tasks="store.tasks" :muse-native-tasks="store.museNativeTasks" :muse-native-loading="store.museNativeLoading" :agents="store.agents" :channels="store.channels" :messages="store.messages" :context-bundle="store.contextBundle" @close="drawerOpen = false" @change-tab="rightTab = $event" @create-task="taskDraft = null; taskModalOpen = true" @pin-context="actions.onPinContext" @delete-context="actions.onDeleteContext" @refresh-context="store.activeChannelId && store.loadActiveChannelData(store.activeChannelId)" @toast="store.pushToast($event.text, $event.tone)" @cancel-task="actions.onCancelTask" @reassign-task="actions.onReassignTask" @task-changed="store.activeChannelId && store.loadActiveChannelData(store.activeChannelId)" @refresh-muse-tasks="store.loadMuseNativeTasks()" @control-muse-task="actions.onControlMuseTask" @clear-expired-muse-tasks="actions.onClearExpiredMuseTasks" @preview-image="chatStageRef?.openLightbox($event)" @jump-message="chatStageRef?.jumpToMessage($event); if (drawerOpen) drawerOpen = false" @open-vm-screen="openActiveChannelVm" @stop-generating="actions.onStopGenerating" />
       </template>
@@ -210,7 +220,7 @@ async function onLogout() { if (await confirmDialog(i18nText("layout.0027"))) on
 
       <RoleGalleryView v-else-if="activeNav === 'roles'" :agents="store.agents" :channels="store.channels" @applied="store.pushToast($event, 'success'); store.refreshAll()" @open-channel="jumpChannelAndSwitch" @toast="store.pushToast($event.text, $event.tone)" />
 
-      <ApprovalCenterView v-else-if="activeNav === 'approvals'" :interactions="store.interactions" :channels="store.channels" :agents="store.agents" @respond="actions.onRespondInteraction" @jump-channel="jumpChannelAndSwitch" @open-vm="vmScreenAgent = $event" @refresh="store.refreshAll()" @toast="store.pushToast($event.text, $event.tone)" />
+      <ApprovalCenterView v-else-if="activeNav === 'approvals'" :interactions="store.interactions" :channels="store.channels" :agents="store.agents" @respond="actions.onRespondInteraction" @jump-channel="jumpChannelAndSwitch" @open-vm="vmScreenAgent = $event" @open-cloud="openCredentialCardInCloud" @refresh="store.refreshAll()" @toast="store.pushToast($event.text, $event.tone)" />
     </div>
 
     <MobileBottomNav :class="activeNav === 'chat' && mobileChatDetailOpen ? 'max-md:hidden' : ''" :active-nav="activeNav" :total-unread="store.totalUnread" :pending-count="store.pendingInteractions.length" :agent-count="store.agents.length" :ws-connected="ws.connected" @select-nav="selectNav" @open-more="mobileMoreOpen = true" @logout="onLogout" />
@@ -218,7 +228,7 @@ async function onLogout() { if (await confirmDialog(i18nText("layout.0027"))) on
 
     <AddAgentModal v-if="addAgentMounted" :open="addAgentOpen" :editing-agent="editingAgent" :latest-handshaked-agent-id="store.latestHandshakedAgentId" :active-channel-id="store.activeChannelId" :channels="store.channels" @close="addAgentOpen = false" @saved="store.pushToast($event, 'success'); store.refreshAll()" @open-cloud-login="openCloudBrowser($event, 'login')" />
     <SecretDispatchModal v-if="secretModalMounted" :open="secretModalOpen" :channel="store.activeChannel" :agents="store.agents" @close="secretModalOpen = false" @sent="actions.onSecretSent" />
-    <CloudLoginModal v-if="cloudLoginMounted" :agent="cloudLoginAgent" :mode="cloudLoginMode" @close="cloudLoginAgent = null" @captured="store.pushToast($event, 'success'); store.refreshAll()" />
+    <CloudLoginModal v-if="cloudLoginMounted" :agent="cloudLoginAgent" :mode="cloudLoginMode" :start-url="cloudLoginStartUrl" @close="cloudLoginAgent = null; cloudLoginStartUrl = undefined" @captured="store.pushToast($event, 'success'); store.refreshAll()" />
     <VmScreenModal v-if="vmScreenMounted" :agent="vmScreenAgent" :direct-agents="directAgents" :owner-name="auth.user?.username || 'Owner'" @close="vmScreenAgent = null" @switch-agent="vmScreenAgent = $event" @toast="store.pushToast($event.text, $event.tone)" @relogin="vmScreenAgent && openCloudBrowser(vmScreenAgent, 'login')" />
     <WorkspaceFilesModal v-if="workspaceFilesMounted" :agent="workspaceFilesAgent" @close="workspaceFilesAgent = null" @saved="store.pushToast($event, 'success'); store.refreshAll()" @toast="store.pushToast($event.text, $event.tone)" />
     <SettingsModal v-if="settingsMounted" :open="settingsOpen" @close="settingsOpen = false" @toast="store.pushToast($event.text, $event.tone)" />
