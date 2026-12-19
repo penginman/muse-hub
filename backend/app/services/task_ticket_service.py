@@ -34,12 +34,15 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import ConflictError, NotFoundError
+from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from app.core.logging_config import audit
 from app.models import Agent, AgentRun, Channel, ChannelMember, Message, Task
 from app.models.base import utcnow
 from app.schemas.task import TaskReviewRequest
-from app.services import run_service, shared_workspace_service, supervisor_service, task_service
+from app.services import (
+    command_auth_service, run_service, shared_workspace_service,
+    supervisor_service, task_service,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -409,10 +412,13 @@ def _complete_ticket(
         _feedback(db, channel.id,
                   f"⚠️ 任务完成标记未生效：任务单 #{ticket_id} 不存在。", outcome)
         return
-    if task.assignee_agent_id != agent.id:
+    try:
+        command_auth_service.authorize(
+            db, agent, "tickets.complete", channel, task=task)
+    except ForbiddenError as exc:
         _feedback(
             db, channel.id,
-            f"⚠️ 任务完成标记未生效：#{ticket_id} 的负责人不是 @{agent.handle}。",
+            f"⚠️ 任务完成标记未生效：{exc.detail}。",
             outcome)
         return
     if task.status not in ("pending", "running", "rejected"):
@@ -476,14 +482,17 @@ def _review_ticket(
         _feedback(db, channel.id,
                   f"⚠️ 任务审查标记未生效：任务单 #{ticket_id} 不存在。", outcome)
         return
+    try:
+        command_auth_service.authorize(
+            db, agent, "tickets.review", channel, task=task)
+    except ForbiddenError as exc:
+        _feedback(
+            db, channel.id,
+            f"⚠️ 任务审查标记未生效：@{agent.handle} 不能审查 #{ticket_id}"
+            f"（{exc.detail}）。",
+            outcome)
+        return
     if task.status == "waiting_human":
-        if not _can_review(db, channel, agent, task):
-            _feedback(
-                db, channel.id,
-                f"⚠️ 任务审查标记未生效：@{agent.handle} 不能审查 #{ticket_id}"
-                "（只有频道主管或审查者能审查，审查者不能审自己的单）。",
-                outcome)
-            return
         reviewed, runs, _woken = task_service.review_task(
             db, task.id,
             TaskReviewRequest(action="approve" if approved else "reject", note=note),
@@ -500,13 +509,8 @@ def _review_ticket(
             _cancel_duplicate_mentions(db, message.id, {reviewed.assignee_agent_id})
         return
     if approved and task.status in ("pending", "running", "rejected"):
-        if not _is_ticket_supervisor(db, channel, agent):
-            _feedback(
-                db, channel.id,
-                f"⚠️ 任务审查标记未生效：#{ticket_id} 还在进行中，"
-                "只有频道主管能关单，审查者只能审查待审查的单。",
-                outcome)
-            return
+        # authorize() above already refused non-supervisors here:
+        # reviewers may only act on tickets waiting for review.
         close_ticket(db, channel.id, task.id, note=note, actor=agent.handle)
         outcome["updated"].append(
             ticket_to_dict(db, get_ticket(db, channel.id, task.id))
@@ -561,24 +565,18 @@ def _bare_blocks(content: str):
     )
 
 
-def _marker_permission_feedback(
-    db, channel, agent, supervisor, is_supervisor, is_reviewer,
-    wants_create, wants_review, outcome,
-) -> None:
-    """Visible notice when create/review markers lack the role for them."""
-    who = f"@{supervisor.handle}" if supervisor else "（未设置）"
-    if wants_create and not is_supervisor:
+def _marker_authorized(db, channel, agent, action, label, outcome) -> bool:
+    """authorize() for a marker action; denial posts a visible notice."""
+    try:
+        command_auth_service.authorize(db, agent, action, channel)
+        return True
+    except ForbiddenError as exc:
         _feedback(
             db, channel.id,
-            f"⚠️ 任务单标记未生效：只有频道主管 {who} 能建单，"
+            f"⚠️ {label}标记未生效：{exc.detail}，"
             f"@{agent.handle} 的标记已忽略。",
             outcome)
-    if wants_review and not (is_supervisor or is_reviewer):
-        _feedback(
-            db, channel.id,
-            f"⚠️ 任务审查标记未生效：只有频道主管 {who} 或审查者能审查，"
-            f"@{agent.handle} 的标记已忽略。",
-            outcome)
+        return False
 
 
 def process_message_markers(
@@ -600,20 +598,14 @@ def process_message_markers(
         return outcome
     channel_id = channel.id
     try:
-        supervisor = shared_workspace_service.supervisor_agent(db, channel)
-        is_supervisor = _is_ticket_supervisor(db, channel, agent)
-        is_reviewer = supervisor_service.is_channel_reviewer(
-            db, channel, agent.id)
         wants_create = (
             "【任务单】" in message.content or "任务单开始" in message.content
             or bool(bare_blocks))
         wants_review = (
             "【任务审查" in message.content or "任务审查开始" in message.content
             or bool(bare_review))
-        _marker_permission_feedback(
-            db, channel, agent, supervisor, is_supervisor, is_reviewer,
-            wants_create, wants_review, outcome)
-        if is_supervisor and wants_create:
+        if wants_create and _marker_authorized(
+                db, channel, agent, "tickets.create", "任务单", outcome):
             for problem in _create_block_problems(message.content):
                 _feedback(
                     db, channel_id,
@@ -623,7 +615,8 @@ def process_message_markers(
                     outcome)
             for block in [*parse_create_blocks(message.content), *bare_blocks]:
                 _create_from_block(db, channel, message, agent, block, outcome)
-        if (is_supervisor or is_reviewer) and wants_review:
+        if wants_review and _marker_authorized(
+                db, channel, agent, "tickets.review", "任务审查", outcome):
             review_blocks = [*parse_review_blocks(message.content), *bare_review]
             if not review_blocks:
                 _feedback(

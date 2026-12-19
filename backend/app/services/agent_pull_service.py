@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.exceptions import ForbiddenError, NotFoundError
 from app.models import Agent, Channel, ChannelMember, Message, Task
-from app.services import media_service
+from app.services import command_auth_service, media_service
 
 ACTIVE_TASK_STATUSES = ("pending", "running", "waiting_human", "rejected")
 SECRET_RECEIPT = "secret_receipt"
@@ -264,6 +264,10 @@ def query_tasks_for_agent(
         if target not in joined:
             raise ForbiddenError("你不是该频道成员")
         joined = [target]
+        command_auth_service.authorize(
+            db, agent, "tickets.read", db.get(Channel, target))
+    else:
+        command_auth_service.authorize(db, agent, "tickets.read")
     if not joined:
         return []
     stmt = select(Task).where(Task.channel_id.in_(joined))
@@ -283,6 +287,9 @@ def get_task_for_agent(db: Session, agent: Agent, task_id: int) -> dict:
         raise NotFoundError("任务不存在")
     if task.channel_id not in _joined_channel_ids(db, agent.id):
         raise ForbiddenError("你不是该频道成员")
+    command_auth_service.authorize(
+        db, agent, "tickets.read", db.get(Channel, task.channel_id),
+        task=task)
     return _task_payload(db, task)
 
 

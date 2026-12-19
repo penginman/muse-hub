@@ -56,16 +56,19 @@ def _route_synced_message(db, channel: Channel, message: Message, agent=None) ->
     Agent senders without mentions route to nobody, so this only wakes
     explicitly mentioned peers (pure-ack and hop guards still apply).
     """
+    extra_ids: list[int] = []
     if agent is not None:
-        agent_avatar_service.process_message_marker(db, message, agent)
+        avatar = agent_avatar_service.process_message_marker(db, message, agent)
+        if avatar is not None and avatar.get("feedback_message_id"):
+            extra_ids.append(avatar["feedback_message_id"])
     if channel.channel_type == "group":
         router_service.route_message(db, channel, message, "chat")
         if agent is not None:
             outcome = task_ticket_service.process_message_markers(
                 db, channel, message, agent)
-            return [*outcome["card_message_ids"],
+            return [*extra_ids, *outcome["card_message_ids"],
                     *outcome.get("feedback_message_ids", [])]
-    return []
+    return extra_ids
 
 
 def _build_proactive_message(

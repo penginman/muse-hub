@@ -17,13 +17,16 @@ API_PERMISSIONS = (
 def default_permissions(supervisor: bool = False, reviewer: bool = False) -> dict:
     """Least privilege by channel role.
 
-    Supervisor: create/review/rules.write. Reviewer: review plus complete
-    (their own review tickets), no create, no rules. Member: complete.
+    Supervisor: create/review/rules.write. Reviewer: review, no create,
+    no rules. Complete is open to every role: the assignee-only identity
+    check is the real guard, and since command authorization unified all
+    transports a supervisor assigned a ticket must be able to write it
+    back like anyone else (admin can still toggle it off per agent).
     """
     return {
         "tickets.create": supervisor,
         "tickets.read": True,
-        "tickets.complete": not supervisor,
+        "tickets.complete": True,
         "tickets.review": supervisor or reviewer,
         "avatar.upload": True,
         "rules.write": supervisor,

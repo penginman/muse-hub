@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.logging_config import audit
-from app.core.exceptions import AppError, ForbiddenError, NotFoundError
+from app.core.exceptions import AppError, NotFoundError
 from app.models import API_PERMISSIONS, Agent, AgentApiToken
 from app.models.agent_api import default_permissions
 from app.models.base import utcnow
@@ -160,11 +160,6 @@ def authenticate(db: Session, authorization: str | None) -> tuple[Agent, AgentAp
     row.last_used_at = utcnow()
     db.commit()
     return agent, row
-
-
-def require_permission(row: AgentApiToken, permission: str) -> None:
-    if not row.permissions.get(permission, False):
-        raise ForbiddenError(f"权限白名单未开放 {permission}")
 
 
 def _sync_vm_config(agent: Agent, token: str) -> None:

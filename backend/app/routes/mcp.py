@@ -9,12 +9,12 @@ from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 from app.core.exceptions import AppError
-from app.models import Agent
+from app.models import Agent, Channel
 from app.realtime.hub import manager
 from app.routes.deps import get_current_agent
 from app.schemas.bridge import AgentMessageIn, HandshakeIn, TaskCompleteIn, TaskProgressIn
 from app.schemas.interaction import InteractionCreate
-from app.services import agent_pull_service, bridge_service, context_service, error_text, interaction_service, task_service
+from app.services import agent_pull_service, bridge_service, command_auth_service, context_service, error_text, interaction_service, task_service
 
 router = APIRouter(tags=["mcp"])
 
@@ -75,6 +75,8 @@ def _tool_get_context(db: Session, agent: Agent, args: dict) -> dict:
 
 async def _tool_post_message(db: Session, agent: Agent, args: dict) -> dict:
     """MCP post_message tool."""
+    command_auth_service.authorize(
+        db, agent, "messages.post", db.get(Channel, int(args["channel_id"])))
     message, result = bridge_service.post_message(db, agent, int(args["channel_id"]), AgentMessageIn(**args))
     await bridge_service.broadcast_message_result(db, message, result)
     return {"message": context_service.message_to_dict(message), "routing": result}
