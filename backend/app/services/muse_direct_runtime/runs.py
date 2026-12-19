@@ -87,8 +87,9 @@ def _bootstrap_level(db, run, agent, session_key, context_hash, scope=("channel"
     moved), rules (only rule layers moved), none.  Changed layers are the
     per-layer fingerprint diff, so only the edited layer is re-sent.
     Synced agents carry baseline+global in their VM persona files, so a
-    first-seen session trusts those; a legacy pre-layering hash re-sends
-    all three layers once.
+    first-seen session trusts those two; the channel's project layer is
+    not in the persona files, so it is always sent at least once.  A
+    legacy pre-layering hash re-sends all three layers once.
     """
     synced = getattr(agent, "persona_synced_at", None) is not None
     binding = session_binding_service.get_binding(
@@ -97,8 +98,15 @@ def _bootstrap_level(db, run, agent, session_key, context_hash, scope=("channel"
     changed = rules_service.changed_rule_layers(previous, context_hash)
     if not session_key or binding is None or binding.prompt_session_id != session_key:
         if synced and not previous:
-            changed = ()
-        elif not synced:
+            changed = ("project",)
+        elif synced:
+            # New session for a synced agent: baseline+global are trusted
+            # from the persona files, but this session has never seen the
+            # channel project layer, so it goes out even if unchanged.
+            changed = tuple(
+                name for name in rules_service.RULE_LAYERS
+                if name in changed or name == "project")
+        else:
             changed = rules_service.RULE_LAYERS
         return "full", changed
     if previous == context_hash:

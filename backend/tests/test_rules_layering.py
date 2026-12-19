@@ -8,7 +8,8 @@ import pytest
 
 from app.core.config import settings
 from app.core.db import SessionLocal
-from app.models import Agent, Channel
+from app.core.exceptions import ConflictError
+from app.models import Agent, Channel, GlobalRules
 from app.services import (
     agent_api_service, hosted_runner, rules_service,
     shared_workspace_service as sws,
@@ -237,7 +238,11 @@ def test_bootstrap_plan_levels_and_synced_trust(monkeypatch):
     assert plan(current) == ("rules", ("global",))
     assert plan(changed_global) == ("none", ())
     assert plan("legacy:hash") == ("full", rules_service.RULE_LAYERS)
-    assert plan(None) == ("full", ())  # synced persona files carry the rules
+    # Synced persona files carry baseline+global, never the channel
+    # project layer: a first-seen session gets at least project.
+    assert plan(None) == ("full", ("project",))
+    # Same for a fresh session whose predecessor saw identical rules.
+    assert plan(changed_global, session="sess-old") == ("full", ("project",))
     assert plan(None, who=_agent(synced=False)) == ("full", rules_service.RULE_LAYERS)
 
 
@@ -264,3 +269,38 @@ def test_frontend_version_contract_and_409(client, admin_headers, restore_global
     assert saved.status_code == 200, saved.text
     assert saved.json()["data"]["version"] == data["version"] + 1
     assert saved.json()["data"]["content"] == "编辑器保存的规则"
+
+
+def test_seed_row_is_committed_on_first_read(restore_global_rules):
+    """The seed must survive the reading session closing without a commit."""
+    with SessionLocal() as db:
+        row = db.get(GlobalRules, 1)
+        if row is not None:
+            db.delete(row)
+            db.commit()
+    with SessionLocal() as db:  # read-only session: no explicit commit
+        seeded = rules_service.get_global_rules(db)
+        assert seeded.content == rules_service.DEFAULT_GLOBAL_RULES
+    with SessionLocal() as db:
+        row = db.get(GlobalRules, 1)
+        assert row is not None
+        assert row.content == rules_service.DEFAULT_GLOBAL_RULES
+        assert row.version == 1
+
+
+def test_version_guard_is_atomic_against_concurrent_save(restore_global_rules):
+    """A session holding a stale snapshot loses with 409, never overwrites."""
+    with SessionLocal() as stale_db, SessionLocal() as winner_db:
+        stale_version = rules_service.get_global_rules(stale_db).version
+        winner = rules_service.update_global_rules(
+            winner_db, "并发先保存的规则", "admin:test",
+            expected_version=stale_version)
+        assert winner.version == stale_version + 1
+        with pytest.raises(ConflictError):
+            rules_service.update_global_rules(
+                stale_db, "过期会话的覆盖", "admin:test",
+                expected_version=stale_version)
+    with SessionLocal() as db:
+        row = rules_service.get_global_rules(db)
+        assert row.content == "并发先保存的规则"
+        assert row.version == stale_version + 1

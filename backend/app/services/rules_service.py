@@ -15,7 +15,8 @@ from __future__ import annotations
 import hashlib
 import logging
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError, ConflictError
@@ -93,17 +94,26 @@ def default_layers(project: str = "") -> dict:
 
 
 def get_global_rules(db: Session) -> GlobalRules:
-    """Return the singleton global-rules row, seeding the default on first read."""
+    """Return the singleton global-rules row, seeding the default on first read.
+
+    The seed is committed immediately: a flush-only seed dies with the
+    read session, so every later read would re-seed (and a failed flush
+    would leave the caller's session poisoned).  On any seed failure the
+    session is rolled back clean; if a concurrent first read won the
+    race, its row is returned instead of raising.
+    """
     row = db.get(GlobalRules, 1)
     if row is not None:
         return row
     row = GlobalRules(id=1, content=DEFAULT_GLOBAL_RULES, updated_by="system")
     db.add(row)
     try:
-        db.flush()
-    except IntegrityError:  # a concurrent first read seeded it first
+        db.commit()
+    except Exception:
         db.rollback()
         row = db.get(GlobalRules, 1)
+        if row is None:
+            raise
     return row
 
 
@@ -114,6 +124,10 @@ def update_global_rules(
 
     ``expected_version`` is the editor's optimistic-concurrency guard
     (frontend contract): a stale version is a 409, never a silent overwrite.
+    The guard is a conditional UPDATE (``WHERE version = expected``) so
+    two concurrent saves cannot both pass a Python-side check; the loser
+    matches zero rows and gets the 409.  Without ``expected_version`` the
+    update is unconditional but still increments ``version`` in SQL.
     """
     clean = str(content or "").strip()
     if not clean:
@@ -121,14 +135,33 @@ def update_global_rules(
     if len(clean) > MAX_GLOBAL_RULES_CHARS:
         raise AppError(
             f"全局规则超过 {MAX_GLOBAL_RULES_CHARS} 字上限", status_code=422)
-    row = get_global_rules(db)
-    if expected_version is not None and int(expected_version) != int(row.version or 1):
+    get_global_rules(db)  # ensure the singleton row exists (seed commits)
+    stmt = update(GlobalRules).where(GlobalRules.id == 1)
+    if expected_version is not None:
+        stmt = stmt.where(GlobalRules.version == int(expected_version))
+    stmt = stmt.values(
+        content=clean,
+        version=GlobalRules.version + 1,
+        updated_by=str(updated_by or "unknown")[:120],
+        updated_at=utcnow(),
+    )
+    for attempt in (1, 2):
+        try:
+            result = db.execute(stmt)
+            break
+        except OperationalError:
+            # SQLite WAL: upgrading a stale read snapshot to a write can
+            # fail with BUSY_SNAPSHOT when a concurrent save committed
+            # first.  Roll back and retry once on a fresh snapshot; the
+            # conditional UPDATE then yields the honest rowcount (0 -> 409).
+            db.rollback()
+            if attempt == 2:
+                raise
+    if result.rowcount == 0:
+        db.rollback()
         raise ConflictError("全局规则已被他人更新，请刷新后重新编辑")
-    row.content = clean
-    row.version = int(row.version or 1) + 1
-    row.updated_by = str(updated_by or "unknown")[:120]
-    row.updated_at = utcnow()
     db.commit()
+    row = db.get(GlobalRules, 1)
     db.refresh(row)
     return row
 
