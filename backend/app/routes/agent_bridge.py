@@ -189,11 +189,11 @@ async def agent_ws(websocket: WebSocket, token: str = Query(default="")) -> None
             )
         for channel_id in channel_ids:
             await manager.subscribe(websocket, channel_id)
-        await websocket.send_json({"type": "ready", "agent_id": agent.id})
+        manager.send(websocket, {"type": "ready", "agent_id": agent.id, "epoch": manager.epoch})
         while True:
             data = await websocket.receive_json()
             if isinstance(data, dict) and data.get("type") == "ping":
-                await websocket.send_json({"type": "pong"})
+                manager.send(websocket, {"type": "pong"})
     except (WebSocketDisconnect, ValueError, RuntimeError):
         pass
     finally:

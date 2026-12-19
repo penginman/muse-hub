@@ -6,6 +6,15 @@ export interface WsChannelEvent {
   channel_id: number
   kind: string
   payload: Record<string, unknown>
+  // Per-channel monotonic broadcast seq + process epoch (#31). Optional so
+  // older servers without seq still deliver events.
+  seq?: number
+  epoch?: string
+}
+
+interface ChannelCursor {
+  seq: number
+  epoch: string
 }
 
 type EventListener = (ev: WsChannelEvent) => void
@@ -19,6 +28,10 @@ export const useWsStore = defineStore('ws', () => {
   let backoffMs = 1000
   let activeToken = ''
   const subscribedChannels = new Set<number>()
+  // Last applied broadcast seq per channel; sent on (re)subscribe so the
+  // server replays exactly the gap, or answers resync_required.
+  const cursors = new Map<number, ChannelCursor>()
+  const gapResyncPending = new Set<number>()
   const listeners = new Set<EventListener>()
   const reconnectListeners = new Set<() => void>()
   let hasConnectedOnce = false
@@ -76,7 +89,16 @@ export const useWsStore = defineStore('ws', () => {
 
   function subscribe(channelId: number) {
     subscribedChannels.add(channelId)
-    sendFrame({ type: 'subscribe', channel_id: channelId })
+    const cursor = cursors.get(channelId)
+    sendFrame({
+      type: 'subscribe',
+      channel_id: channelId,
+      ...(cursor ? { last_seq: cursor.seq, epoch: cursor.epoch } : {}),
+    })
+  }
+
+  function lastSeq(channelId: number): number | undefined {
+    return cursors.get(channelId)?.seq
   }
 
   function syncSubscriptions(channelIds: number[]) {
@@ -143,11 +165,57 @@ export const useWsStore = defineStore('ws', () => {
       if (socket !== ws) return
       try {
         const msg = JSON.parse(evt.data)
+        if (msg?.type === 'ack' && msg.action === 'subscribe') {
+          // Baseline a fresh cursor; never rewind an existing one (replay
+          // frames queued before this ack already advanced it).
+          const chId = Number(msg.channel_id)
+          const seq = Number(msg.seq)
+          if (Number.isFinite(chId) && Number.isFinite(seq) && !cursors.has(chId)) {
+            cursors.set(chId, { seq, epoch: String(msg.epoch || '') })
+          }
+          gapResyncPending.delete(chId)
+          return
+        }
+        if (msg?.type === 'resync_required') {
+          // Gap fell out of the server ring buffer (or server restarted):
+          // adopt the server baseline and let reconnect listeners refetch.
+          const chId = Number(msg.channel_id)
+          const seq = Number(msg.seq)
+          if (Number.isFinite(chId) && Number.isFinite(seq)) {
+            cursors.set(chId, { seq, epoch: String(msg.epoch || '') })
+          }
+          gapResyncPending.delete(chId)
+          reconnectListeners.forEach((fn) => fn())
+          return
+        }
         if (msg?.type === 'event' && msg.event?.kind) {
+          const chId = Number(msg.channel_id)
+          const seq = Number(msg.seq)
+          const epoch = String(msg.epoch || '')
+          if (Number.isFinite(seq) && seq > 0) {
+            const cursor = cursors.get(chId)
+            if (cursor && cursor.epoch === epoch) {
+              if (seq <= cursor.seq) return // duplicate from replay overlap
+              if (seq > cursor.seq + 1) {
+                // Missed frames despite replay: ask the server to replay
+                // from the cursor (this event is in that suffix) instead
+                // of applying out of order.
+                if (!gapResyncPending.has(chId)) {
+                  gapResyncPending.add(chId)
+                  subscribe(chId)
+                }
+                return
+              }
+            }
+            const epochChanged = Boolean(cursor && epoch && cursor.epoch !== epoch)
+            cursors.set(chId, { seq, epoch })
+            if (epochChanged) reconnectListeners.forEach((fn) => fn())
+          }
           const ev: WsChannelEvent = {
-            channel_id: Number(msg.channel_id),
+            channel_id: chId,
             kind: String(msg.event.kind),
             payload: (msg.event.payload || {}) as Record<string, unknown>,
+            ...(Number.isFinite(seq) && seq > 0 ? { seq, epoch } : {}),
           }
           listeners.forEach((fn) => fn(ev))
         }
@@ -177,6 +245,8 @@ export const useWsStore = defineStore('ws', () => {
     if (clearToken) {
       activeToken = ''
       subscribedChannels.clear()
+      cursors.clear()
+      gapResyncPending.clear()
     }
     clearTimers()
     connected.value = false
@@ -187,5 +257,5 @@ export const useWsStore = defineStore('ws', () => {
     }
   }
 
-  return { connected, reconnecting, reconnectNow, connect, disconnect, subscribe, syncSubscriptions, onEvent, onReconnect }
+  return { connected, reconnecting, reconnectNow, connect, disconnect, subscribe, syncSubscriptions, onEvent, onReconnect, lastSeq }
 })

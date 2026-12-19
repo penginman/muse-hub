@@ -44,22 +44,37 @@ def _channel_exists(db: Session, channel_id: int) -> bool:
 
 
 async def _handle_client_message(websocket: WebSocket, data: dict) -> None:
-    """Process subscribe/unsubscribe/ping control frames."""
+    """Process subscribe/unsubscribe/ping control frames.
+
+    Subscribe may carry the client's replay cursor (``last_seq``/``epoch``);
+    the manager queues any replay or ``resync_required`` frame before the
+    ack, which reports the channel's current seq/epoch as the baseline.
+    All outbound frames go through the manager's per-connection queue so
+    wire order matches enqueue order.
+    """
     message_type = data.get("type")
     channel_id = data.get("channel_id")
     if message_type in ("subscribe", "unsubscribe") and isinstance(channel_id, int):
         with SessionLocal() as db:
             exists = _channel_exists(db, channel_id)
         if not exists:
-            await websocket.send_json({"type": "error", "detail": "频道不存在"})
+            manager.send(websocket, {"type": "error", "detail": "频道不存在"})
             return
         if message_type == "subscribe":
-            await manager.subscribe(websocket, channel_id)
+            last_seq = data.get("last_seq")
+            epoch = data.get("epoch")
+            ack = await manager.subscribe(
+                websocket,
+                channel_id,
+                last_seq=last_seq if isinstance(last_seq, int) and not isinstance(last_seq, bool) and last_seq >= 0 else None,
+                epoch=epoch if isinstance(epoch, str) and epoch else None,
+            )
+            manager.send(websocket, ack)
         else:
             await manager.unsubscribe(websocket, channel_id)
-        await websocket.send_json({"type": "ack", "action": message_type, "channel_id": channel_id})
+            manager.send(websocket, {"type": "ack", "action": message_type, "channel_id": channel_id})
     elif message_type == "ping":
-        await websocket.send_json({"type": "pong"})
+        manager.send(websocket, {"type": "pong"})
 
 
 @router.websocket("/api/ws")
