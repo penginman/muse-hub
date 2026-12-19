@@ -1,6 +1,7 @@
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import OverviewView from '@/components/overview/OverviewView.vue'
+import VmPreviewWall from '@/components/overview/VmPreviewWall.vue'
 import type { AgentOut } from '@/types/muse'
 
 const { getOverview } = vi.hoisted(() => ({ getOverview: vi.fn() }))
@@ -49,6 +50,28 @@ describe('OverviewView 接口权限样式组', () => {
     expect(rulesTab.text()).toContain('全局规则')
     await rulesTab.trigger('click')
     expect(wrapper.find('[data-testid="overview-global-rules"]').classes()).not.toContain('hidden')
+    wrapper.unmount()
+  })
+})
+
+describe('OverviewView VM 预览墙接线', () => {
+  it('数据加载后渲染 VmPreviewWall 并把 takeover 转成 openVm', async () => {
+    getOverview.mockResolvedValue({
+      agents_summary: { online: 1, total: 1, working: 0, low_quota: 0 },
+      quota_summary: { average_remaining_percent: 80, checked_count: 1, total_topup_balance: 0 },
+      tasks_summary: { pending: 0, running: 0, waiting_human: 0 },
+      pending_approvals_count: 0,
+      active_tasks: [], upcoming_jobs: [], alerts: [],
+    })
+    const wrapper = shallowMount(OverviewView, { props: { agents: [agent], channels: [] } })
+    await flushPromises()
+
+    const wall = wrapper.findComponent(VmPreviewWall)
+    expect(wall.exists()).toBe(true)
+    expect(wall.props('agents')).toEqual([agent])
+
+    wall.vm.$emit('takeover', { agent_id: agent.id })
+    expect(wrapper.emitted('openVm')).toEqual([[agent]])
     wrapper.unmount()
   })
 })
