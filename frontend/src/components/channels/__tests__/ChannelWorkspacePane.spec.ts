@@ -13,6 +13,7 @@ vi.mock('@/api/channels', () => ({
 const payload = (sync: { status: string; last_synced_at: string | null; error: string | null }) => ({
   files: [
     { name: 'README.md', content: '# 频道说明', updated_at: '2026-12-18T01:00:00Z' },
+    { name: 'RULES.md', content: '# 项目规则\n- 只在本频道适用', updated_at: '2026-12-18T01:02:00Z' },
     { name: 'MEMORY.md', content: '- 已确认的结论', updated_at: '2026-12-18T01:05:00Z' },
     { name: 'STATUS.md', content: '进行中', updated_at: null },
     { name: 'decisions.md', content: '', updated_at: null },
@@ -25,7 +26,7 @@ describe('ChannelWorkspacePane 共享工作区', () => {
     sharedWorkspace.mockReset()
   })
 
-  it('列出四个文件、显示同步状态，并可切换查看内容', async () => {
+  it('列出五个文件（含项目规则 RULES.md）、显示同步状态，并可切换查看内容', async () => {
     sharedWorkspace.mockResolvedValue(payload({
       status: 'ok',
       last_synced_at: '2026-12-18T01:10:00Z',
@@ -35,7 +36,7 @@ describe('ChannelWorkspacePane 共享工作区', () => {
     await flushPromises()
 
     expect(sharedWorkspace).toHaveBeenCalledWith(7)
-    for (const name of ['README.md', 'MEMORY.md', 'STATUS.md', 'decisions.md']) {
+    for (const name of ['README.md', 'RULES.md', 'MEMORY.md', 'STATUS.md', 'decisions.md']) {
       expect(wrapper.text()).toContain(name)
     }
     expect(wrapper.text()).toContain('记忆文件')
@@ -46,6 +47,11 @@ describe('ChannelWorkspacePane 共享工作区', () => {
     expect(wrapper.text()).toContain('已同步')
     expect(wrapper.text()).toContain('最后同步')
     expect(wrapper.text()).toContain('# 频道说明')
+
+    expect(wrapper.text()).toContain('项目规则')
+    const rulesButton = wrapper.findAll('button').find((button) => button.text().includes('RULES.md'))
+    await rulesButton!.trigger('click')
+    expect(wrapper.text()).toContain('只在本频道适用')
 
     const memoryButton = wrapper.findAll('button').find((button) => button.text().includes('MEMORY.md'))
     await memoryButton!.trigger('click')
