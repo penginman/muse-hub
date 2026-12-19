@@ -9,6 +9,8 @@ import ChatMessageFeed from '@/components/chat/ChatMessageFeed.vue'
 import LiveProgressBar from '@/components/chat/LiveProgressBar.vue'
 import MediaLightboxModal from '@/components/chat/MediaLightboxModal.vue'
 import { useWsStore } from '@/stores/ws'
+import { useOutboxStore } from '@/stores/outbox'
+import { useAuthStore } from '@/stores/auth'
 import type { AgentOut, ChannelOut, InteractionOut, MessageOut, TaskOut } from '@/types/muse'
 
 const props = defineProps<{
@@ -24,7 +26,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'send', payload: { content: string; mode: 'chat' | 'discuss'; attachmentIds: string[]; onFail?: () => void }): void
+  (e: 'send', payload: { content: string; mode: 'chat' | 'discuss'; attachmentIds: string[]; onFail?: () => void; onQueued?: () => void }): void
   (e: 'loadOlder'): void
   (e: 'toggleMute'): void
   (e: 'toggleDrawer'): void
@@ -62,6 +64,9 @@ const dragDepth = ref(0)
 const isFileDragOver = ref(false)
 const stageRef = ref<HTMLElement | null>(null)
 const ws = useWsStore()
+const outbox = useOutboxStore()
+const auth = useAuthStore()
+const pendingOutboxCount = computed(() => props.channel ? outbox.pendingForChannel(props.channel.id, auth.user?.username) : 0)
 
 const channelMembers = computed(() => {
   if (!props.channel) return []
@@ -163,7 +168,7 @@ async function onFileDrop(evt: DragEvent) {
       @jump-message="jumpToMessage"
     />
 
-    <ConnectionBanner :state="ws.state" :reconnecting="ws.reconnecting" @reconnect="ws.reconnectNow()" />
+    <ConnectionBanner :state="ws.state" :reconnecting="ws.reconnecting" :pending-count="pendingOutboxCount" @reconnect="ws.reconnectNow()" />
 
     <ChatSearchBar v-if="searchOpen" v-model="searchQuery" :total="searchMatches.length" :cursor="matchCursor" @step="stepSearch" @close="closeSearch" />
 

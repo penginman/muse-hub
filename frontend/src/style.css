@@ -543,3 +543,11 @@ button, a, select, input, textarea {
   content-visibility: auto;
   contain-intrinsic-size: auto 96px;
 }
+
+/* Virtualized feed (#38): rows in the rendered window must report real
+   heights for the measured-height cache, so content-visibility skipping
+   (which substitutes the intrinsic estimate) is disabled there. */
+.virtual-list .msg-row {
+  content-visibility: visible;
+  contain-intrinsic-size: none;
+}

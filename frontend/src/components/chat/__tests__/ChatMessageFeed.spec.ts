@@ -105,4 +105,33 @@ describe('ChatMessageFeed 滚动锚点', () => {
     expect(feed.scrollTop).toBe(2000)
     wrapper.unmount()
   })
+
+  it('长列表只渲染窗口内消息，spacer 占位其余高度', async () => {
+    const messages = Array.from({ length: 200 }, (_, i) => message(i + 1))
+    const { wrapper } = await mountFeed(messages)
+    const rendered = wrapper.findAll('[data-msg-id]')
+    expect(rendered.length).toBeGreaterThan(0)
+    expect(rendered.length).toBeLessThan(60)
+    expect(wrapper.find('[data-testid="virtual-bottom-spacer"]').exists()).toBe(true)
+    const range = (wrapper.vm as unknown as { renderedRange: () => { start: number; end: number; total: number } }).renderedRange()
+    expect(range.total).toBe(200)
+    expect(range.end - range.start).toBe(rendered.length)
+    wrapper.unmount()
+  })
+
+  it('滚动到中部窗口随之移动，jumpToMessage 能跳到未渲染消息', async () => {
+    const messages = Array.from({ length: 200 }, (_, i) => message(i + 1))
+    const { wrapper, setScroll } = await mountFeed(messages)
+    setScroll(9000)
+    await wrapper.get('[data-testid="chat-feed"]').trigger('scroll')
+    await flushPromises()
+    const range = (wrapper.vm as unknown as { renderedRange: () => { start: number; end: number } }).renderedRange()
+    expect(range.start).toBeGreaterThan(50)
+    expect(wrapper.find('[data-msg-id="1"]').exists()).toBe(false)
+
+    ;(wrapper.vm as unknown as { jumpToMessage: (id: number) => void }).jumpToMessage(10)
+    await flushPromises()
+    expect(wrapper.find('[data-msg-id="10"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
 })

@@ -6,12 +6,15 @@ const props = defineProps<{
   state: WsConnectionState
   /** Delayed disconnect notice from the ws store (avoids banner flash). */
   reconnecting: boolean
+  /** Offline-outbox entries for this channel waiting to send. */
+  pendingCount?: number
 }>()
 
 const emit = defineEmits<{ (e: 'reconnect'): void }>()
 
 const visible = computed(
-  () => props.state === 'offline' || props.state === 'resyncing' || props.reconnecting,
+  () => props.state === 'offline' || props.state === 'resyncing' || props.reconnecting
+    || (props.pendingCount ?? 0) > 0,
 )
 const labelKey = computed(() => {
   if (props.state === 'offline') return 'chat.0260'
@@ -28,6 +31,7 @@ const showReconnectButton = computed(() => props.state !== 'resyncing')
     role="status"
   >
     {{ $t(labelKey) }}
+    <span v-if="(pendingCount ?? 0) > 0">{{ $t('chat.0262', { 0: pendingCount ?? 0 }) }}</span>
     <button
       v-if="showReconnectButton"
       type="button"
