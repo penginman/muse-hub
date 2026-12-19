@@ -1,0 +1,37 @@
+# Base image: OS + system packages + Python venv + pip dependencies.
+#
+# Published separately as ghcr.io/penginman/muse-hub-base and rebuilt only
+# when this file or backend/requirements.txt changes (see
+# .github/workflows/docker-publish-base.yml). The tag is a content hash of
+# those two inputs (deploy/base_tag.sh), so an unchanged base keeps the same
+# digest and `docker pull` of the app image only fetches the small code
+# layers on top. The app image (deploy/Dockerfile) builds FROM this image.
+#
+# Build context is the repository root:
+#   docker build -f deploy/Dockerfile.base -t ghcr.io/penginman/muse-hub-base:latest .
+FROM debian:12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    ENVIRONMENT=production \
+    DEBIAN_FRONTEND=noninteractive \
+    STATIC_DIR=/app/static \
+    NOVNC_DIR=/usr/share/novnc \
+    DB_PATH=/app/data/muse.db \
+    HOME=/home/muse
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      python3 python3-venv python3-pip ca-certificates git \
+      chromium xvfb openbox xdotool x11vnc novnc fonts-wqy-microhei \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
+
+WORKDIR /app
+RUN addgroup --system muse && adduser --system --ingroup muse --home /home/muse muse \
+    && mkdir -p /app/data /app/static /home/muse && chown -R muse:muse /app /home/muse
+
+RUN python3 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+COPY backend/requirements.txt ./requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt

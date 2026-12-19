@@ -33,6 +33,35 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Pin the base image by content hash so unchanged system/dependency
+      # layers keep their digest and pulls only fetch the code layers.
+      # Build+push the base first if this hash was never published (e.g. a
+      # tag cut before the base workflow ran on main).
+      - name: Ensure base image
+        id: base
+        shell: bash
+        run: |
+          tag="$(sh deploy/base_tag.sh)"
+          image="ghcr.io/${{ github.repository }}-base"
+          echo "ref=${image}:${tag}" >> "$GITHUB_OUTPUT"
+          if docker buildx imagetools inspect "${image}:${tag}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build and push base image
+        if: steps.base.outputs.exists != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.base
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.base.outputs.ref }}
+            ghcr.io/${{ github.repository }}-base:latest
+
       - name: Determine image tags
         id: tags
         shell: bash
@@ -57,3 +86,7 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ${{ steps.tags.outputs.tags }}
+          build-args: |
+            BASE_IMAGE=${{ steps.base.outputs.ref }}
+          cache-from: type=gha,scope=app-amd64
+          cache-to: type=gha,mode=max,scope=app-amd64

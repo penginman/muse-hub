@@ -33,6 +33,34 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Same content-hash base pinning as amd64, with an -arm64 suffix so the
+      # two arches never share a tag. The arm64 base is built on demand here
+      # (amd64 is the default arch published by docker-publish-base.yml).
+      - name: Ensure base image
+        id: base
+        shell: bash
+        run: |
+          tag="$(sh deploy/base_tag.sh)-arm64"
+          image="ghcr.io/${{ github.repository }}-base"
+          echo "ref=${image}:${tag}" >> "$GITHUB_OUTPUT"
+          if docker buildx imagetools inspect "${image}:${tag}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build and push base image
+        if: steps.base.outputs.exists != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.base
+          platforms: linux/arm64
+          push: true
+          tags: |
+            ${{ steps.base.outputs.ref }}
+            ghcr.io/${{ github.repository }}-base:latest-arm64
+
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
@@ -41,3 +69,7 @@ jobs:
           platforms: linux/arm64
           push: true
           tags: ghcr.io/${{ github.repository }}:${{ inputs.image_tag }}
+          build-args: |
+            BASE_IMAGE=${{ steps.base.outputs.ref }}
+          cache-from: type=gha,scope=app-arm64
+          cache-to: type=gha,mode=max,scope=app-arm64

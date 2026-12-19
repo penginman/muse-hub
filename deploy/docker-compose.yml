@@ -4,6 +4,11 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+      args:
+        # System/dependency layers live in the separately published base
+        # image; a local --build only redoes the code layers on top of it.
+        # Override to pin a content-hash tag or a locally built base.
+        BASE_IMAGE: ${MUSE_HUB_BASE_IMAGE:-ghcr.io/penginman/muse-hub-base:latest}
     container_name: muse-hub
     ports:
       - "8910:8910"

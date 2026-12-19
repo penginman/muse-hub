@@ -123,7 +123,7 @@ Muse Hub 围绕以上问题做了完整的工程化封装，将多号运维、�
 
 ## 快速部署（Docker Compose）
 
-仓库内置两阶段 `Dockerfile`（Stage 1 自动使用 `node:20-slim` 编译前端，Stage 2 基于 `debian:12-slim` 构建运行时），无需在宿主机预装 Node.js 或 Python，兼容 Linux VPS、NAS、macOS 与 Windows Docker Desktop。
+仓库内置两阶段 `Dockerfile`（Stage 1 自动使用 `node:20-slim` 编译前端，Stage 2 在单独发布的 base 镜像 `ghcr.io/penginman/muse-hub-base` 之上只叠加应用代码层）。系统包与 Python 依赖都在 base 镜像里（`deploy/Dockerfile.base`，按内容哈希打 tag、仅依赖变更时重发），日常升级 `docker pull` 只拉小的代码层。无需在宿主机预装 Node.js 或 Python，兼容 Linux VPS、NAS、macOS 与 Windows Docker Desktop。本地改过 `backend/requirements.txt` 后需先重建 base：`docker build -f deploy/Dockerfile.base -t ghcr.io/penginman/muse-hub-base:latest .`（在仓库根目录执行），或用 `MUSE_HUB_BASE_IMAGE` 指定其它 base。
 
 ```bash
 # 1. 克隆仓库
