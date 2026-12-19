@@ -50,11 +50,14 @@ def test_production_refuses_placeholder_secrets():
 def test_dockerfile_runtime_defaults_to_production():
     # The image itself (not only compose) must default to production, so
     # running it directly still gets the placeholder-secret startup guard.
-    dockerfile = (
-        Path(__file__).resolve().parents[2] / "deploy" / "Dockerfile"
-    ).read_text(encoding="utf-8")
-    runtime_stage = dockerfile.split("FROM debian:12-slim", 1)[1]
+    # The runtime env lives in the base image; the app image inherits it by
+    # building FROM the base (see test_docker_base_image.py).
+    deploy = Path(__file__).resolve().parents[2] / "deploy"
+    base = (deploy / "Dockerfile.base").read_text(encoding="utf-8")
+    runtime_stage = base.split("FROM debian:12-slim", 1)[1]
     assert "ENVIRONMENT=production" in runtime_stage
+    dockerfile = (deploy / "Dockerfile").read_text(encoding="utf-8")
+    assert "FROM ${BASE_IMAGE}" in dockerfile
 
 
 def _fake_request(peer, forwarded=None):

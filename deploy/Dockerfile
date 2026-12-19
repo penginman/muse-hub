@@ -1,3 +1,15 @@
+# App image: frontend build + application code on top of the base image
+# (deploy/Dockerfile.base: OS, system packages, Python venv, pip deps).
+# Code-only releases therefore add just two small layers over a stable base
+# digest, so `docker pull` stays cheap.
+#
+# BASE_IMAGE defaults to the published amd64 base (`latest`); CI pins the
+# content-hash tag matching this checkout's base inputs, and arm64 builds
+# pass the `-arm64` variant. If you changed backend/requirements.txt or
+# deploy/Dockerfile.base locally, rebuild the base first:
+#   docker build -f deploy/Dockerfile.base -t ghcr.io/penginman/muse-hub-base:latest .
+ARG BASE_IMAGE=ghcr.io/penginman/muse-hub-base:latest
+
 # Stage 1: Build Vue 3 + Vite frontend automatically (zero pre-build required)
 FROM node:20-slim AS frontend-builder
 WORKDIR /web
@@ -6,33 +18,9 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-# Stage 2: Debian 12 runtime with Python 3.11 + Chromium + Xvfb + Openbox + x11vnc + noVNC
-FROM debian:12-slim
-
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    ENVIRONMENT=production \
-    DEBIAN_FRONTEND=noninteractive \
-    STATIC_DIR=/app/static \
-    NOVNC_DIR=/usr/share/novnc \
-    DB_PATH=/app/data/muse.db \
-    HOME=/home/muse
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      python3 python3-venv python3-pip ca-certificates git \
-      chromium xvfb openbox xdotool x11vnc novnc fonts-wqy-microhei \
-    && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
-
-WORKDIR /app
-RUN addgroup --system muse && adduser --system --ingroup muse --home /home/muse muse \
-    && mkdir -p /app/data /app/static /home/muse && chown -R muse:muse /app /home/muse
-
-RUN python3 -m venv /opt/venv
-ENV PATH="/opt/venv/bin:$PATH"
-
-COPY backend/requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+# Stage 2: application code over the base runtime
+# (WORKDIR /app, muse user, venv PATH and production env come from the base)
+FROM ${BASE_IMAGE}
 
 COPY --chown=muse:muse backend/app ./app
 COPY --chown=muse:muse --from=frontend-builder /web/dist ./static
