@@ -30,7 +30,7 @@
 | --- | --- |
 | **Agents work in isolated tabs** | Put multiple agents in one group chat with smart routing (`@handle`, `@all` parallel dispatch, `/discuss` ordered roundtable, coordinator-first fallback, `max_hops` loop guard). |
 | **Black-box cloud browsers** | Built-in low-latency **Live VM** split-screen view (noVNC over encrypted tunnel) with one-click **Take Over / Return to Agent** and remote clipboard paste. |
-| **Token bloat on every message** | Zero-context-per-message prompting: rules live in native VM files (`SOUL.md` / `AGENTS.md` / `USER.md` / `MEMORY.md`), and agents pull channel context on demand via local API (`hubctl.py`). |
+| **Token bloat on every message** | Zero-context-per-message prompting: rules live in native VM files (`SOUL.md` / `AGENTS.md` / `USER.md` / `MEMORY.md`), and channel context arrives as message increments and a shared workspace. |
 | **Leaking secrets in chat** | **Ephemeral Secret** cards deliver passwords, OTPs, and tokens in memory only — never stored in SQLite or logs. |
 | **Heavy multi-service setup** | Single Docker container, single SQLite database, single port (`8910`), multi-arch (`amd64` / `arm64`). |
 

@@ -25,13 +25,6 @@ def _stub_burn_io(monkeypatch) -> list[tuple[int, str, str]]:
         lambda agent, name, content: writes.append((agent.id, name, content)) or {"ok": True},
     )
     monkeypatch.setattr(workspace_service, "_reindex_after_write", lambda agent: None)
-    # Fork divergence: burn-persona no longer installs hubctl, so
-    # workspace_service has no hubctl_service attribute to stub.
-    monkeypatch.setattr(
-        workspace_service, "hubctl_service",
-        type("S", (), {"install_hubctl_to_vm": staticmethod(lambda agent: {"installed": True})}),
-        raising=False,
-    )
     return writes
 
 

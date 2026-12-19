@@ -1,4 +1,4 @@
-"""Extended VM file operations: inline text editing, folders and hubctl health."""
+"""Extended VM file operations: inline text editing and folders."""
 
 from __future__ import annotations
 
@@ -10,8 +10,6 @@ from app.services.muse_direct.files import _normalize_vm_path
 from app.services.muse_direct.transport import _session
 
 MAX_TEXT_BYTES = 512 * 1024
-HUBCTL_PATH = "your_files/.hub/hubctl.py"
-HUBCTL_MARKER = "hubctl.py"
 _READ_KEYS = ("content", "text", "data")
 
 
@@ -19,11 +17,9 @@ class VmFileTooLargeError(MuseDirectError):
     """Raised when a VM file exceeds the inline preview or edit limit."""
 
 
-def _guard_vm_path(path: str, allow_hubctl: bool = False) -> str:
-    """Validate a VM path and reject hidden dotfiles except the hubctl probe."""
+def _guard_vm_path(path: str) -> str:
+    """Validate a VM path and reject hidden dotfiles."""
     clean = _normalize_vm_path(path)
-    if allow_hubctl and clean == HUBCTL_PATH:
-        return clean
     if any(part.startswith(".") for part in clean.split("/")):
         raise MuseDirectError("不允许访问虚拟机隐藏文件")
     return clean
@@ -164,17 +160,6 @@ def rename_vm_path(agent, src_path: str, dst_path: str) -> dict:
     }
 
 
-def _agents_md_mentions_hubctl(gateway, stat: dict) -> bool:
-    """Read AGENTS.md only and look for the hubctl usage hint."""
-    if not stat:
-        return False
-    try:
-        data = _read_bytes(gateway, "AGENTS.md")
-    except Exception:  # noqa: BLE001 - the health probe must never raise
-        return False
-    return HUBCTL_MARKER.encode("utf-8") in data
-
-
 def export_vm_path(agent, path: str) -> tuple[bytes, str]:
     """Download one VM file or folder as a zip archive through fs.export."""
     clean = _guard_vm_path(path)
@@ -191,29 +176,12 @@ def export_vm_path(agent, path: str) -> tuple[bytes, str]:
     return data, f"{name}.zip"
 
 
-def check_hubctl_health(agent) -> dict:
-    """Report hubctl installation metadata without reading any .hub content."""
-    with _session(agent, slot="approval") as gateway:
-        hub = _stat_payload(gateway, _guard_vm_path(HUBCTL_PATH, allow_hubctl=True))
-        agents_md = _stat_payload(gateway, "AGENTS.md")
-        has_marker = _agents_md_mentions_hubctl(gateway, agents_md)
-    return {
-        "installed": bool(hub),
-        "hubctl_size": _entry_size(hub),
-        "hubctl_updated_at": hub.get("modified_at") or hub.get("modifiedAt") or hub.get("mtime"),
-        "agents_md_exists": bool(agents_md),
-        "agents_md_has_hubctl": has_marker,
-    }
-
-
 __all__ = [
     "MAX_TEXT_BYTES",
-    "HUBCTL_PATH",
     "VmFileTooLargeError",
     "read_vm_text_file",
     "write_vm_text_file",
     "mkdir_vm_dir",
     "rename_vm_path",
     "export_vm_path",
-    "check_hubctl_health",
 ]

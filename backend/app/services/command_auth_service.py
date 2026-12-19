@@ -12,13 +12,14 @@ revoking the token outright -- could be bypassed by switching transport
 - bridge service task claim/progress/complete and bridge/MCP message
   posting, bridge/MCP task reads.
 
-Revocation is checked first; after that a denial reports the identity
-reason when identity also fails (it names who *can* act, which is the
-actionable part), otherwise the whitelist reason:
+Revocation/expiry is checked first; after that a denial reports the
+identity reason when identity also fails (it names who *can* act,
+which is the actionable part), otherwise the whitelist reason:
 
 1. Unknown action: denied (fail closed).
-2. A revoked API token denies every action on every transport.
-3. Whitelist actions (``API_PERMISSIONS``) need the permission open.
+2. A revoked or expired token denies every action on every transport.
+3. Whitelist actions (``API_PERMISSIONS``, now including the bridge
+   scopes) need the permission open.
    Agents never issued a token fall back to the role defaults the admin
    panel shows for them, so legacy/external agents keep working under
    exactly the policy the panel advertises.
@@ -43,10 +44,9 @@ from app.models import API_PERMISSIONS, Agent, Channel, ChannelMember, Task
 from app.models.agent_api import default_permissions
 from app.services import agent_api_service, supervisor_service
 
-# Bridge-only commands with no whitelist key: revocation and identity
-# still apply, so a revoked agent cannot claim/progress/post externally.
-BRIDGE_ACTIONS = ("tasks.claim", "tasks.progress", "messages.post")
-ACTIONS = (*API_PERMISSIONS, *BRIDGE_ACTIONS)
+# Since token unification (#37) every action is a token scope,
+# bridge commands included; bridge.connect gates the transport.
+ACTIONS = API_PERMISSIONS
 
 
 def _deny(actor: Agent, action: str, channel: Channel | None, reason: str):
@@ -63,14 +63,24 @@ def _effective_permissions(db: Session, actor: Agent) -> dict:
         return default_permissions(
             supervisor_service.is_supervisor_anywhere(db, actor),
             supervisor_service.is_reviewer_anywhere(db, actor))
-    agent_api_service.backfill_permission_defaults(db, row, actor)
-    return row.permissions
+    return agent_api_service.effective_permissions(db, row, actor)
+
+
+def blocked_reason(db: Session, actor: Agent) -> str | None:
+    """Why this agent's token closes every transport, or None if live."""
+    row = agent_api_service.get_token_row(db, actor.id)
+    if row is None:
+        return None
+    if row.revoked:
+        return "智能体权限已被吊销"
+    if row.expired:
+        return "智能体令牌已过期，请管理员轮换"
+    return None
 
 
 def is_revoked(db: Session, actor: Agent) -> bool:
-    """Whether admin revoked this agent's API token (all transports)."""
-    row = agent_api_service.get_token_row(db, actor.id)
-    return row is not None and row.revoked
+    """Whether the token is revoked or expired (all transports closed)."""
+    return blocked_reason(db, actor) is not None
 
 
 def _member(db: Session, channel: Channel, actor: Agent) -> bool:
@@ -137,12 +147,12 @@ def authorize(
     """
     if action not in ACTIONS:
         _deny(actor, action, channel, f"未知命令 {action}，已拒绝")
-    if is_revoked(db, actor):
+    blocked = blocked_reason(db, actor)
+    if blocked is not None:
         _deny(actor, action, channel,
-              f"智能体权限已被吊销，{action} 在所有通道均被拒绝")
+              f"{blocked}，{action} 在所有通道均被拒绝")
     reason = _check_identity(db, actor, action, channel, task, target_agent)
-    if action in API_PERMISSIONS and not _effective_permissions(
-            db, actor).get(action, False):
+    if not _effective_permissions(db, actor).get(action, False):
         _deny(actor, action, channel,
               reason or f"权限白名单未开放 {action}")
     if reason is not None:

@@ -5,7 +5,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal, get_db
-from app.core.security import hash_agent_token, verify_agent_token
 from app.models import Agent, Channel, ChannelMember
 from app.realtime.hub import manager
 from app.routes.deps import get_current_agent
@@ -168,14 +167,22 @@ async def post_message(
 
 
 def _agent_from_token(token: str) -> Agent | None:
-    """Validate an agent token for a WebSocket handshake."""
+    """Validate the unified token for a WebSocket handshake.
+
+    Revoked/expired tokens and tokens without bridge.connect do not
+    connect, same as the HTTP bridge transports.
+    """
     if not token:
         return None
+    from app.services import agent_api_service
+
     with SessionLocal() as db:
-        agent = db.scalar(select(Agent).where(Agent.token_hash == hash_agent_token(token)))
-        if agent is None or not verify_agent_token(token, agent.token_hash):
+        resolved = agent_api_service.resolve_token(db, token)
+        if resolved is None:
             return None
-        if command_auth_service.is_revoked(db, agent):
+        agent, row = resolved
+        scopes = agent_api_service.effective_permissions(db, row, agent)
+        if not scopes.get("bridge.connect", False):
             return None
         return agent
 

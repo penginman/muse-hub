@@ -1,22 +1,13 @@
 """Authentication dependencies for protected routes."""
 
-import hmac
-
 import jwt
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 from app.core.exceptions import ForbiddenError, UnauthorizedError
-from app.core.security import (
-    AGENT_TOKEN_PREFIX,
-    decode_access_token,
-    decode_agent_bridge_jwt,
-    hash_agent_token,
-    verify_agent_token,
-)
+from app.core.security import decode_access_token
 from app.models import Agent, User
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -24,26 +15,6 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 def _unauthorized() -> UnauthorizedError:
     return UnauthorizedError("未认证或登录凭证无效")
-
-
-def _agent_from_token(db: Session, token: str) -> Agent:
-    """Resolve either a raw agent token or a scoped bridge JWT."""
-    if token.startswith(AGENT_TOKEN_PREFIX):
-        candidate_hash = hash_agent_token(token)
-        agent = db.scalar(select(Agent).where(Agent.token_hash == candidate_hash))
-        if agent is None or not verify_agent_token(token, agent.token_hash):
-            raise _unauthorized()
-        return agent
-    try:
-        payload = decode_agent_bridge_jwt(token)
-        agent_id = int(payload.get("sub", ""))
-    except (jwt.PyJWTError, TypeError, ValueError) as exc:
-        raise _unauthorized() from exc
-    agent = db.get(Agent, agent_id)
-    bound_hash = (agent.token_hash or "")[:16] if agent is not None else ""
-    if agent is None or not hmac.compare_digest(bound_hash, str(payload.get("th") or "")):
-        raise _unauthorized()
-    return agent
 
 
 def get_current_user(
@@ -71,21 +42,29 @@ def get_current_agent(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> Agent:
-    """Resolve a Bearer agent token for external Muse bridge endpoints.
+    """Resolve the unified agent token for external bridge endpoints.
 
-    A revoked API token closes every external transport (bridge, MCP,
-    pull, soul proposals), not just the agent API: revocation must not
-    be bypassable by switching channel. Hub-dispatched internal runs
+    Since token unification (#37) the one ``hubagt_`` token is the only
+    external credential: the raw bridge token and hubctl bridge JWT
+    no longer authenticate. A revoked/expired token, or one without
+    the ``bridge.connect`` scope, closes every external transport
+    (bridge, MCP, pull, soul proposals). Hub-dispatched internal runs
     do not pass through here; their commands are gated per action by
     command_auth_service.authorize instead.
     """
     if credentials is None:
         raise _unauthorized()
-    agent = _agent_from_token(db, credentials.credentials)
-    from app.services import command_auth_service
+    from app.services import agent_api_service
 
-    if command_auth_service.is_revoked(db, agent):
-        raise ForbiddenError("智能体权限已被吊销，所有通道均被拒绝")
+    resolved = agent_api_service.resolve_token(db, credentials.credentials)
+    if resolved is None:
+        raise _unauthorized()
+    agent, row = resolved
+    scopes = agent_api_service.effective_permissions(db, row, agent)
+    if not scopes.get("bridge.connect", False):
+        raise ForbiddenError("权限白名单未开放 bridge.connect")
+    # resolve_token already rejects revoked/expired; authorize() still
+    # re-checks per command for internal paths.
     return agent
 
 

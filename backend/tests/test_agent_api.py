@@ -42,14 +42,18 @@ def test_agent_api_ticket_flow_and_whitelist(client, admin_headers, agent_factor
     assert panel["permissions"] == {
         "tickets.create": True, "tickets.read": True,
         "tickets.complete": True, "tickets.review": True,
-        "avatar.upload": True, "rules.write": True}
+        "avatar.upload": True, "rules.write": True,
+        "bridge.connect": True, "tasks.claim": True,
+        "tasks.progress": True, "messages.post": True}
     worker_panel = client.get(
         f"/api/agents/{worker['id']}/api-access", headers=admin_headers
     ).json()["data"]
     assert worker_panel["permissions"] == {
         "tickets.create": False, "tickets.read": True,
         "tickets.complete": True, "tickets.review": False,
-        "avatar.upload": True, "rules.write": False}
+        "avatar.upload": True, "rules.write": False,
+        "bridge.connect": True, "tasks.claim": True,
+        "tasks.progress": True, "messages.post": True}
     # Worker cannot create (not supervisor).
     denied = client.post("/api/agent-api/tickets", headers=_auth(worker_token),
                          json={"channel_id": channel["id"], "title": "越权",

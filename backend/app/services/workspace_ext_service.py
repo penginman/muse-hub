@@ -1,4 +1,4 @@
-"""Extended VM workspace services: inline editing, folders, hubctl health."""
+"""Extended VM workspace services: inline editing and folders."""
 
 from __future__ import annotations
 
@@ -9,18 +9,10 @@ from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError
 from app.models import Agent
-from app.services import hubctl_service, muse_direct_client
 from app.services.muse_direct import fs_ops_ext
 from app.services.workspace_service import get_direct_agent
 
 logger = logging.getLogger(__name__)
-
-_HUBCTL_HINT = (
-    "\n\n## Muse Hub 拉取工具（hubctl）\n"
-    "需要查询频道消息、任务或提交灵魂提案时，在虚拟机内运行：\n"
-    "`python your_files/.hub/hubctl.py <channels|unread|history|search|dm|tasks|task|fetch|propose-soul>`\n"
-)
-
 
 async def _run(func, *args):
     """Run one blocking Meta call off the event loop and map failures to HTTP errors."""
@@ -82,47 +74,10 @@ async def move_vm_path(db: Session, agent_id: int, src_path: str, dst_path: str)
     return {"agent_id": agent.id, **result}
 
 
-async def get_hubctl_status(db: Session, agent_id: int) -> dict:
-    """Return hubctl installation metadata for one Muse."""
-    agent = _agent(db, agent_id)
-    result = await _run(fs_ops_ext.check_hubctl_health, agent)
-    return {"agent_id": agent.id, **result}
-
-
-def ensure_agents_md_hint(agent: Agent) -> bool:
-    """Append the hubctl usage hint to AGENTS.md when it is still missing."""
-    existing = muse_direct_client.read_workspace_file(agent, "AGENTS.md")
-    if "hubctl.py" in existing:
-        return False
-    merged = (existing.rstrip() + _HUBCTL_HINT).strip() + "\n"
-    muse_direct_client.write_workspace_file(
-        agent, "AGENTS.md", merged[: muse_direct_client.MAX_WORKSPACE_FILE_CHARS]
-    )
-    return True
-
-
-async def repair_hubctl(db: Session, agent_id: int) -> dict:
-    """Reinstall hubctl.py and refresh the AGENTS.md bridge hint."""
-    agent = _agent(db, agent_id)
-    install = await _run(hubctl_service.install_hubctl_to_vm, agent)
-    hint_added = await _run(ensure_agents_md_hint, agent)
-    health = await _run(fs_ops_ext.check_hubctl_health, agent)
-    logger.info("vm workspace hubctl repair agent_id=%s installed=%s", agent.id, install.get("installed"))
-    return {
-        "agent_id": agent.id,
-        "installed": bool(install.get("installed")),
-        "hubctl_path": install.get("hubctl_path"),
-        "public_hub": install.get("public_hub"),
-        "agents_md_updated": hint_added,
-        "health": health,
-    }
-
-
 __all__ = [
+    "export_vm_path",
     "read_vm_text",
     "write_vm_text",
     "create_vm_dir",
     "move_vm_path",
-    "get_hubctl_status",
-    "repair_hubctl",
 ]
