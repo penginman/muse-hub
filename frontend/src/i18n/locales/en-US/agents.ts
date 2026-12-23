@@ -921,5 +921,6 @@ export default {
   "agents.0925": "Please enter a Model ID",
   "agents.0926": "OpenAI-Compatible API",
   "agents.0927": "Key Saved",
-  "agents.0928": "No Key"
+  "agents.0928": "No Key",
+  "agents.0929": "View login email (Meta Accounts Center)"
 } as const

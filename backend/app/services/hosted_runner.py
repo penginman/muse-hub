@@ -1,6 +1,7 @@
 """Hosted agent runner: consume queued runs and call the wb2api chat endpoint."""
 
 import asyncio
+import base64
 import json
 import logging
 from types import SimpleNamespace
@@ -18,11 +19,13 @@ from app.realtime.hub import manager
 from app.schemas.bridge import AgentMessageIn, TaskCompleteIn
 from app.services import (
     agent_memory_service, bridge_service, channel_service, context_service,
-    discussion_service, error_text, llm_connectivity_service, rules_service,
-    run_service, task_service, task_ticket_service,
+    discussion_service, error_text, llm_connectivity_service, media_service,
+    rules_service, run_service, task_service, task_ticket_service,
 )
 
 logger = logging.getLogger("muse.hosted_runner")
+HOSTED_IMAGE_MAX_BYTES = 4 * 1024 * 1024
+HOSTED_IMAGE_MAX_COUNT = 4
 
 
 def _hosted_agents(db) -> list[Agent]:
@@ -161,8 +164,35 @@ def _build_messages(agent: Agent, task: Task, context: dict, discussion: str = "
     return [
         {"role": "system", "content": _system_prompt(agent, context)},
         *_history_messages(agent, context, trigger_id),
-        {"role": "user", "content": current[:20000]},
+        {"role": "user", "content": _user_message_content(current, context)},
     ]
+
+
+def _image_data_url(attachment: dict) -> str | None:
+    """Return a bounded data URL for a local image attachment, or None when unusable."""
+    if not isinstance(attachment, dict) or attachment.get("kind") != "image":
+        return None
+    try:
+        path, metadata = media_service.get_file_path(str(attachment.get("file_id") or ""))
+        mime = str(metadata.get("mime") or "")
+        if not mime.startswith("image/") or path.stat().st_size > HOSTED_IMAGE_MAX_BYTES:
+            return None
+        encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+        return f"data:{mime};base64,{encoded}"
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _user_message_content(text: str, context: dict) -> str | list[dict]:
+    """Build OpenAI multimodal user content when the trigger message has usable images."""
+    images = []
+    for attachment in (context.get("trigger_attachments") or [])[:HOSTED_IMAGE_MAX_COUNT]:
+        url = _image_data_url(attachment)
+        if url:
+            images.append({"type": "image_url", "image_url": {"url": url}})
+    if not images:
+        return text[:20000]
+    return [{"type": "text", "text": text[:20000]}, *images]
 
 
 def _llm_error_for_status(status_code: int) -> str:
@@ -256,6 +286,7 @@ def _prepare_run(db, run: AgentRun, agent: Agent) -> tuple[Task, str, dict] | No
         context["interrupted_instruction"] = (
             str(old_trigger.content or "").strip() if old_trigger is not None else ""
         )
+    context["trigger_attachments"] = list((trigger.meta or {}).get("attachments") or []) if trigger else []
     if run.trigger_type == "discuss":
         context["discussion_turn"] = discussion_service.build_turn_block(db, run, trigger)
     _add_step(db, run.id, "context", {"channel_id": run.channel_id, "tier1": len(context["tier1"]),

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { KeyRound, Pencil, RotateCw, X } from 'lucide-vue-next'
+import { ExternalLink, KeyRound, Pencil, RotateCw, X } from 'lucide-vue-next'
 import { useOverlayLayer } from '@/components/layout/overlayLayer'
 import { agentStatusMeta } from '@/utils/chatComposer'
 import type { AgentOut } from '@/types/muse'
@@ -48,6 +48,7 @@ useOverlayLayer({
                 </p>
               </div>
               <div class="flex shrink-0 items-center gap-1.5">
+                <a data-testid="muse-login-email-link" href="https://accountscenter.meta.com/" target="_blank" rel="noopener noreferrer" class="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E4E4E8] bg-white px-2.5 text-[11px] text-[#52525B] hover:bg-[#F4F4F5] dark:border-[#2A2A31] dark:bg-[#17181C] dark:text-[#A9AEB8]"><ExternalLink :size="12" />{{ $t('agents.0929') }}</a>
                 <button type="button" class="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E4E4E8] bg-white px-2.5 text-[11px] text-[#52525B] hover:bg-[#F4F4F5] dark:border-[#2A2A31] dark:bg-[#17181C] dark:text-[#A9AEB8]" @click="emit('editAgent', agent)"><Pencil :size="12" />{{ $t('vm.0066') }}</button>
                 <button type="button" class="inline-flex h-8 items-center gap-1 rounded-lg bg-[#18181B] px-2.5 text-[11px] font-medium text-white hover:bg-[#27272A]" @click="emit('cloudLogin', agent)"><RotateCw :size="12" />{{ $t('agents.0447') }}</button>
               </div>

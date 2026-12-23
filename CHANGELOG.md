@@ -38,7 +38,7 @@
 ### OpenAI 兼容网关
 - `/v1/chat/completions` 对 hosted 成员启用真 SSE 流式：`httpx.AsyncClient.stream` 逐块读取上游 `chat.completion.chunk` 并立即转发，不再等完整回答后才发首字。
 - `/v1` 白名单透传 `temperature`、`top_p`、`max_tokens`、`stop`、`presence_penalty`、`frequency_penalty`、`seed`、`tools`、`tool_choice` 等标准参数；非流式与流式 hosted 路径均生效。
-
+- **Hosted 群聊多模态读图**：触发消息里的图片附件（最多 4 张、单张 ≤4MB）会转成标准 OpenAI `image_url` content 数组发给 hosted 模型，不再「看不见图」。
 ## 1.1.17
 
 ### 团队调度与协作

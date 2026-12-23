@@ -22,9 +22,12 @@ from app.services.cloud_login_cdp import (
     find_chromium_binary,
     has_profile,
     inject_cdp_muse_cookies,
+    navigate_cdp_page,
     pick_free_port,
     profile_dir,
     save_captured_cookies,
+    split_proxy_credentials,
+    start_cdp_proxy_auth,
 )
 
 logger = logging.getLogger("muse.cloud_login")
@@ -56,6 +59,7 @@ class CloudLoginSession:
     message: str = "正在启动云端隔离浏览器..."
     procs: list[subprocess.Popen] = field(default_factory=list)
     watcher_task: asyncio.Task | None = None
+    proxy_auth_task: asyncio.Task | None = None
 
 
 _by_token: dict[str, CloudLoginSession] = {}
@@ -112,6 +116,8 @@ def _kill_procs(session: CloudLoginSession) -> None:
 def _cleanup_session(session: CloudLoginSession, final_status: str, message: str) -> None:
     session.status = final_status
     session.message = message
+    if session.proxy_auth_task and not session.proxy_auth_task.done():
+        session.proxy_auth_task.cancel()
     _kill_procs(session)
     _by_token.pop(session.token, None)
 
@@ -228,9 +234,9 @@ async def start_session(agent_id: int, mode: str = "login", reset_profile: bool 
             raise ConflictError("仅 muse_direct 直连成员支持云端浏览器")
         handle = agent.handle
         cookie_enc = agent.muse_cookie_enc
-        proxy = (
+        proxy, proxy_auth = split_proxy_credentials(
             agent.muse_proxy_url or notification_service.get_default_proxy() or settings.muse_default_proxy or ""
-        ).strip()
+        )
     await stop_session(agent_id)
     if reset_profile:
         shutil.rmtree(profile_dir(agent_id), ignore_errors=True)
@@ -247,17 +253,22 @@ async def start_session(agent_id: int, mode: str = "login", reset_profile: bool 
             if start_url and settings.enable_cdp_cookie_injection else None
         )
         procs = _spawn_browser_stack(
-            display_num, vnc_port, cdp_port, agent_id, proxy, "about:blank" if seed_cookie else safe_url
+            display_num, vnc_port, cdp_port, agent_id, proxy,
+            "about:blank" if (seed_cookie or proxy_auth) else safe_url,
         )
     except Exception:
         _used_displays.discard(display_num)
         raise
+    proxy_auth_task = await start_cdp_proxy_auth(cdp_port, *proxy_auth) if proxy_auth else None
     if seed_cookie:
         await inject_cdp_muse_cookies(cdp_port, seed_cookie, safe_url)
+    elif proxy_auth:
+        await navigate_cdp_page(cdp_port, safe_url)
     token = secrets.token_urlsafe(24)
     session = CloudLoginSession(
         token=token, agent_id=agent_id, handle=handle, mode=clean_mode,
         display_num=display_num, vnc_port=vnc_port, cdp_port=cdp_port, procs=procs,
+        proxy_auth_task=proxy_auth_task,
     )
     _by_token[token] = session
     _by_agent[agent_id] = session

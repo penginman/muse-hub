@@ -8,6 +8,7 @@ import socket
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 import httpx
 import websockets
@@ -51,6 +52,107 @@ def pick_free_port(start: int, end: int) -> int:
             if sock.connect_ex(("127.0.0.1", port)) != 0:
                 return port
     raise RuntimeError(f"端口段 {start}-{end} 已耗尽")
+
+
+def split_proxy_credentials(proxy_url: str) -> tuple[str, tuple[str, str] | None]:
+    """Make a Chromium-safe proxy URL and return its (username, password) separately."""
+    raw = (proxy_url or "").strip()
+    if not raw:
+        return "", None
+    parts = urlsplit(raw)
+    if parts.scheme.lower() not in ("http", "https") or parts.username is None:
+        return raw, None
+    host = parts.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    port = f":{parts.port}" if parts.port is not None else ""
+    clean = urlunsplit((parts.scheme, f"{host}{port}", "", "", ""))
+    return clean, (unquote(parts.username), unquote(parts.password or ""))
+
+
+def _fetch_auth_reply(message: dict, username: str, password: str) -> dict | None:
+    """Return the CDP answer for a Fetch event, supplying proxy auth when challenged."""
+    method = message.get("method")
+    params = message.get("params") or {}
+    request_id = params.get("requestId")
+    if not request_id:
+        return None
+    if method == "Fetch.requestPaused":
+        return {"method": "Fetch.continueRequest", "params": {"requestId": request_id}}
+    if method != "Fetch.authRequired":
+        return None
+    challenge = params.get("authChallenge") or {}
+    if challenge.get("source") == "Proxy":
+        response = {"response": "ProvideCredentials", "username": username, "password": password}
+    else:
+        response = {"response": "Default"}
+    return {"method": "Fetch.continueWithAuth",
+            "params": {"requestId": request_id, "authChallengeResponse": response}}
+
+
+async def _wait_page_ws_url(cdp_port: int, attempts: int = 20) -> str | None:
+    """Wait for the Chromium page target's CDP websocket URL."""
+    async with httpx.AsyncClient(timeout=1.5) as client:
+        for _ in range(attempts):
+            try:
+                pages = (await client.get(f"http://127.0.0.1:{cdp_port}/json/list")).json()
+                for page in pages if isinstance(pages, list) else []:
+                    if isinstance(page, dict) and page.get("type") == "page" and page.get("webSocketDebuggerUrl"):
+                        return str(page["webSocketDebuggerUrl"])
+            except Exception:  # noqa: BLE001
+                pass
+            await asyncio.sleep(0.25)
+    return None
+
+
+async def run_cdp_proxy_auth(cdp_port: int, username: str, password: str,
+                             ready: asyncio.Event | None = None) -> None:
+    """Serve CDP Fetch proxy-auth challenges until this task is cancelled."""
+    while True:
+        try:
+            ws_url = await _wait_page_ws_url(cdp_port)
+            if not ws_url:
+                await asyncio.sleep(0.25)
+                continue
+            async with websockets.connect(ws_url, open_timeout=3, close_timeout=2,
+                                           max_size=4_000_000) as ws:
+                await ws.send(json.dumps({"id": 1, "method": "Fetch.enable",
+                                          "params": {"handleAuthRequests": True}}))
+                if ready is not None:
+                    ready.set()
+                next_id = 2
+                async for raw in ws:
+                    reply = _fetch_auth_reply(json.loads(raw), username, password)
+                    if reply is not None:
+                        reply["id"] = next_id
+                        next_id += 1
+                        await ws.send(json.dumps(reply))
+            await asyncio.sleep(0.25)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # noqa: BLE001
+            logger.debug("CDP proxy-auth listener reconnecting on %s: %s", cdp_port, type(error).__name__)
+            await asyncio.sleep(0.25)
+
+
+async def start_cdp_proxy_auth(cdp_port: int, username: str, password: str) -> asyncio.Task:
+    """Start the CDP proxy-auth listener and briefly wait until Fetch is enabled."""
+    ready = asyncio.Event()
+    task = asyncio.create_task(run_cdp_proxy_auth(cdp_port, username, password, ready))
+    try:
+        await asyncio.wait_for(ready.wait(), timeout=3.0)
+    except asyncio.TimeoutError:
+        logger.warning("CDP proxy-auth listener was not ready on port %s", cdp_port)
+    return task
+
+
+async def navigate_cdp_page(cdp_port: int, url: str) -> bool:
+    """Navigate the existing page target to retry a request after proxy auth is ready."""
+    ws_url = await _wait_page_ws_url(cdp_port, attempts=10)
+    if not ws_url:
+        return False
+    await _cdp_send(ws_url, "Page.navigate", {"url": url})
+    return True
 
 
 def _extract_muse_cookie_header(cookies: list[dict]) -> str | None:
@@ -206,9 +308,9 @@ async def headless_refresh(agent_id: int, timeout: float = 25.0) -> bool:
         agent = db.get(Agent, agent_id)
         if agent is None or agent.transport != "muse_direct":
             return False
-        proxy = (
+        proxy, proxy_auth = split_proxy_credentials(
             agent.muse_proxy_url or notification_service.get_default_proxy() or settings.muse_default_proxy or ""
-        ).strip()
+        )
     cdp_port = pick_free_port(9250, 9290)
     args = [
         binary, "--headless=new", f"--user-data-dir={profile_dir(agent_id)}",
@@ -219,6 +321,10 @@ async def headless_refresh(agent_id: int, timeout: float = 25.0) -> bool:
         args.append(f"--proxy-server={proxy}")
     args.append("https://muse.ai/")
     proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    auth_task = None
+    if proxy_auth:
+        auth_task = await start_cdp_proxy_auth(cdp_port, proxy_auth[0], proxy_auth[1])
+        await navigate_cdp_page(cdp_port, "https://muse.ai/")
     try:
         deadline = asyncio.get_running_loop().time() + timeout
         while asyncio.get_running_loop().time() < deadline:
@@ -228,5 +334,7 @@ async def headless_refresh(agent_id: int, timeout: float = 25.0) -> bool:
             await asyncio.sleep(2.0)
         return False
     finally:
+        if auth_task and not auth_task.done():
+            auth_task.cancel()
         proc.terminate()
         await asyncio.to_thread(proc.wait, 5)

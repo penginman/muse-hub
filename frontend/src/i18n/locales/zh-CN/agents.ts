@@ -921,5 +921,6 @@ export default {
   "agents.0925": "请填写 Model ID",
   "agents.0926": "OpenAI 兼容 API",
   "agents.0927": "已配密钥",
-  "agents.0928": "未配密钥"
+  "agents.0928": "未配密钥",
+  "agents.0929": "查看登录邮箱（Meta 账户中心）"
 } as const

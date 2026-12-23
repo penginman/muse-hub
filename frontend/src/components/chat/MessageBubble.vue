@@ -154,7 +154,22 @@ onUnmounted(stopTyping)
 onUnmounted(stopSpeak)
 
 async function copyCode(val: string, idx: number) {
-  await navigator.clipboard.writeText(val).catch(() => {})
+  let ok = false
+  if (window.isSecureContext && navigator.clipboard) {
+    ok = await navigator.clipboard.writeText(val).then(() => true).catch(() => false)
+  }
+  if (!ok) {
+    // Docker/LAN http deployments have no Clipboard API; fall back to execCommand.
+    const ta = document.createElement('textarea')
+    ta.value = val
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    try { ok = document.execCommand('copy') } catch { ok = false }
+    ta.remove()
+  }
+  if (!ok) return
   copiedCodeIdx.value = idx
   window.setTimeout(() => (copiedCodeIdx.value = null), 1500)
 }

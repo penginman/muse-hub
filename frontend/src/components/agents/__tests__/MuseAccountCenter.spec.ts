@@ -14,6 +14,7 @@ describe('MuseAccountCenter', () => {
     expect(wrapper.findAll('[data-testid="muse-account-row"]')).toHaveLength(1)
     expect(wrapper.text()).toContain('@muse-one')
     expect(wrapper.text()).not.toContain('@hosted')
+    expect(wrapper.get('[data-testid="muse-login-email-link"]').attributes('href')).toBe('https://accountscenter.meta.com/')
 
     const buttons = wrapper.get('[data-testid="muse-account-row"]').findAll('button')
     await buttons[buttons.length - 1].trigger('click')

@@ -117,6 +117,7 @@ html[data-theme='dark'] {
 }
 
 [data-theme='dark'] .text-\[\#111113\],
+[data-theme='dark'] .text-\[\#111827\],
 [data-theme='dark'] .text-\[\#18181B\],
 [data-theme='dark'] .text-\[\#27272A\] {
   color: var(--ink-900);
@@ -175,6 +176,10 @@ html[data-theme='dark'] {
 [data-theme='dark'] .bg-\[\#F0F4FF\],
 [data-theme='dark'] .bg-\[\#EEF2FF\] {
   background-color: var(--brand-50);
+}
+
+[data-theme='dark'] .bg-\[\#E1EAFF\] {
+  background-color: rgba(37, 99, 235, 0.22);
 }
 
 [data-theme='dark'] .text-\[\#2563EB\],
