@@ -46,6 +46,7 @@ class Agent(IdMixin, CreatedAtMixin, Base):
     status: Mapped[str] = mapped_column(String(24), default="idle", nullable=False)
     handshaked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     client_meta_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    cookie_refresh_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
     current_task_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # The run this agent is executing right now (running/waiting_approval);
     # maintained only by run_service.transition, cleared only by its owner.

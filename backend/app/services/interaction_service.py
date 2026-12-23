@@ -1,7 +1,9 @@
 """Interaction card persistence, ownership checks and human decisions."""
 
+import asyncio
 import hmac
 import json
+import logging
 import secrets
 from datetime import timedelta
 
@@ -9,11 +11,14 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.db import SessionLocal
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
-from app.models import Agent, AgentRun, ChannelMember, InteractionRequest, Message, Task, User
+from app.models import Agent, AgentRun, ChannelMember, InteractionRequest, Message, Task, Thread, User
 from app.models.base import utcnow
 from app.schemas.interaction import InteractionCreate, InteractionRespond
 from app.services import channel_service, run_service, task_service
+
+logger = logging.getLogger("muse.interactions")
 
 
 def interaction_to_dict(interaction: InteractionRequest) -> dict:
@@ -23,6 +28,8 @@ def interaction_to_dict(interaction: InteractionRequest) -> dict:
         "channel_id": interaction.channel_id,
         "message_id": interaction.message_id,
         "task_id": interaction.task_id,
+        "run_id": interaction.run_id,
+        "thread_id": interaction.thread_id,
         "agent_id": interaction.agent_id,
         "kind": interaction.kind,
         "external_approval_id": interaction.external_approval_id,
@@ -87,7 +94,10 @@ def _validate_task(db: Session, payload: InteractionCreate, agent: Agent) -> Tas
     return task
 
 
-def _card_message(db: Session, agent: Agent, payload: InteractionCreate) -> Message:
+def _card_message(
+    db: Session, agent: Agent, payload: InteractionCreate,
+    task_id: int | None = None, thread_id: int | None = None,
+) -> Message:
     """Create the visible approval card message in the channel stream."""
     icon = "⏳ 等待批准" if payload.kind == "approval" else "📣 需要去 Muse App 手动确认"
     lines = [f"{icon}：{payload.title}", payload.description]
@@ -95,18 +105,62 @@ def _card_message(db: Session, agent: Agent, payload: InteractionCreate) -> Mess
         lines.append(f"操作链接：{payload.action_url}")
     message = Message(
         channel_id=payload.channel_id,
+        thread_id=thread_id,
         sender_type="agent",
         sender_id=agent.id,
         sender_name=agent.handle,
         msg_type="approval",
         content="\n".join(lines),
         mentions_json="[]",
-        task_id=payload.task_id,
+        task_id=task_id,
         hop_count=1,
     )
     db.add(message)
     db.flush()
     return message
+
+
+def _derive_interaction_context(
+    db: Session, agent: Agent, payload: InteractionCreate, task: Task | None
+) -> tuple[int | None, int | None, int | None]:
+    """Resolve (run_id, task_id, thread_id) with strict channel/agent ownership."""
+    run = None
+    if payload.run_id is not None:
+        run = db.get(AgentRun, payload.run_id)
+        if run is None or run.agent_id != agent.id or run.channel_id != payload.channel_id:
+            raise ConflictError("run 不属于目标频道或智能体")
+    elif task is not None:
+        run = db.scalar(select(AgentRun).where(
+            AgentRun.task_id == task.id, AgentRun.agent_id == agent.id,
+            AgentRun.status.in_(run_service.ACTIVE_STATUSES),
+        ).order_by(AgentRun.id.desc()).limit(1)) or db.scalar(select(AgentRun).where(
+            AgentRun.task_id == task.id, AgentRun.agent_id == agent.id,
+        ).order_by(AgentRun.id.desc()).limit(1))
+    elif agent.current_run_id is not None:
+        candidate = db.get(AgentRun, agent.current_run_id)
+        if (
+            candidate is not None and candidate.agent_id == agent.id
+            and candidate.channel_id == payload.channel_id
+        ):
+            run = candidate
+
+    task_id = task.id if task is not None else (run.task_id if run is not None else None)
+    if task_id is not None and task is None:
+        bound_task = db.get(Task, task_id)
+        if bound_task is None or bound_task.channel_id != payload.channel_id:
+            task_id = None
+
+    thread_id = payload.thread_id
+    trigger = db.get(Message, run.trigger_message_id) if run is not None else None
+    if thread_id is None and task is not None and task.thread_id is not None:
+        thread_id = task.thread_id
+    if thread_id is None and trigger is not None and trigger.channel_id == payload.channel_id:
+        thread_id = trigger.thread_id
+    if thread_id is not None:
+        thread = db.get(Thread, thread_id)
+        if thread is None or thread.channel_id != payload.channel_id:
+            raise ConflictError("话题串不在本频道")
+    return (run.id if run is not None else None), task_id, thread_id
 
 
 def _pause_task(db: Session, task: Task, interaction: InteractionRequest) -> None:
@@ -119,13 +173,22 @@ def _pause_task(db: Session, task: Task, interaction: InteractionRequest) -> Non
         current_step=f"等待人工处理：{interaction.title}",
         lease_expires_at=None,
     )
-    run_service.transition_where(
-        db,
-        [AgentRun.task_id == task.id,
-         AgentRun.agent_id == interaction.agent_id,
-         AgentRun.status.in_(("queued", "running"))],
-        "waiting_approval", actor="interaction",
-    )
+    if interaction.run_id is not None:
+        run_service.transition_where(
+            db,
+            [AgentRun.id == interaction.run_id,
+             AgentRun.agent_id == interaction.agent_id,
+             AgentRun.status.in_(run_service.ACTIVE_STATUSES)],
+            "waiting_approval", actor="interaction",
+        )
+    else:
+        run_service.transition_where(
+            db,
+            [AgentRun.task_id == task.id,
+             AgentRun.agent_id == interaction.agent_id,
+             AgentRun.status.in_(("queued", "running"))],
+            "waiting_approval", actor="interaction",
+        )
     db.commit()
 
 
@@ -136,11 +199,14 @@ def create_interaction(
     channel_service.get_channel(db, payload.channel_id)
     _ensure_member(db, payload.channel_id, agent.id)
     task = _validate_task(db, payload, agent)
-    message = _card_message(db, agent, payload)
+    run_id, task_id, thread_id = _derive_interaction_context(db, agent, payload, task)
+    message = _card_message(db, agent, payload, task_id=task_id, thread_id=thread_id)
     interaction = InteractionRequest(
         channel_id=payload.channel_id,
         message_id=message.id,
-        task_id=payload.task_id,
+        task_id=task_id,
+        run_id=run_id,
+        thread_id=thread_id,
         agent_id=agent.id,
         kind=payload.kind,
         title=payload.title,
@@ -169,6 +235,9 @@ def list_interactions(
     page_size: int,
     status: str | None = None,
     channel_id: int | None = None,
+    task_id: int | None = None,
+    run_id: int | None = None,
+    thread_id: int | None = None,
 ) -> tuple[list[InteractionRequest], int]:
     """Return one page of interaction cards with admin filters."""
     conditions = []
@@ -176,6 +245,12 @@ def list_interactions(
         conditions.append(InteractionRequest.status == status)
     if channel_id is not None:
         conditions.append(InteractionRequest.channel_id == channel_id)
+    if task_id is not None:
+        conditions.append(InteractionRequest.task_id == task_id)
+    if run_id is not None:
+        conditions.append(InteractionRequest.run_id == run_id)
+    if thread_id is not None:
+        conditions.append(InteractionRequest.thread_id == thread_id)
     statement = select(InteractionRequest)
     count_statement = select(func.count()).select_from(InteractionRequest)
     if conditions:
@@ -196,7 +271,7 @@ def get_for_agent(db: Session, interaction_id: int, agent: Agent) -> Interaction
 
 
 def _expire_if_needed(db: Session, interaction: InteractionRequest) -> None:
-    """Expire a stale pending card before it can be answered."""
+    """Expire a stale pending card (settling task/run/agent) before it is answered."""
     now = utcnow()
     expires_at = interaction.expires_at
     if expires_at.tzinfo is None:
@@ -205,9 +280,7 @@ def _expire_if_needed(db: Session, interaction: InteractionRequest) -> None:
         now = now.replace(tzinfo=expires_at.tzinfo)
     if interaction.status != "pending" or expires_at >= now:
         return
-    interaction.status = "expired"
-    interaction.resolved_at = utcnow()
-    db.commit()
+    _expire_interaction(db, interaction)
     raise ConflictError("交互卡片已过期")
 
 
@@ -282,7 +355,7 @@ def _check_action(
     raise ConflictError("操作与卡片类型不匹配")
 
 
-def _restore_task(db: Session, task: Task, action: str) -> None:
+def _restore_task(db: Session, task: Task, action: str, strict: bool = True) -> None:
     """Resume with the original lease, or clear it only on rejection."""
     target = "failed" if action == "reject" else "running"
     values = {"updated_at": utcnow(), "lease_expires_at": None}
@@ -298,20 +371,34 @@ def _restore_task(db: Session, task: Task, action: str) -> None:
         .values(status=target, **values)
     )
     if result.rowcount == 0:
-        raise ConflictError("关联任务状态已变化，无法恢复")
+        if strict:
+            raise ConflictError("关联任务状态已变化，无法恢复")
+        # Native approvals already forwarded the decision to Meta; a stale
+        # local task must not turn that into a 409, only an audit trail.
+        task_service.record_event(db, task.id, "approval_context_stale", "system", {
+            "action": action, "requested_status": target,
+        })
 
 
 def _restore_run(db: Session, interaction: InteractionRequest, action: str) -> None:
     """Move the waiting run back to running or fail it."""
-    if interaction.task_id is None:
+    if interaction.task_id is None and interaction.run_id is None:
         return
     target = "failed" if action == "reject" else "running"
+    if interaction.run_id is not None:
+        conditions = [
+            AgentRun.id == interaction.run_id,
+            AgentRun.agent_id == interaction.agent_id,
+            AgentRun.status == "waiting_approval",
+        ]
+    else:
+        conditions = [
+            AgentRun.task_id == interaction.task_id,
+            AgentRun.agent_id == interaction.agent_id,
+            AgentRun.status == "waiting_approval",
+        ]
     run_service.transition_where(
-        db,
-        [AgentRun.task_id == interaction.task_id,
-         AgentRun.agent_id == interaction.agent_id,
-         AgentRun.status == "waiting_approval"],
-        target, actor="interaction",
+        db, conditions, target, actor="interaction",
         error_detail="approval_rejected" if target == "failed" else None,
     )
 
@@ -320,7 +407,9 @@ def _apply_agent_state(db: Session, interaction: InteractionRequest, status: str
     """Move the owning agent, task and run to their post-decision state."""
     rejected = status == "rejected"
     agent = db.get(Agent, interaction.agent_id)
-    if agent is not None:
+    if agent is not None and (
+        interaction.task_id is None or agent.current_task_id in (None, interaction.task_id)
+    ):
         agent.status = "working" if interaction.task_id and not rejected else "idle"
         agent.current_step = "已驳回" if rejected else "人工处理完成"
         if rejected or interaction.task_id is None:
@@ -329,7 +418,10 @@ def _apply_agent_state(db: Session, interaction: InteractionRequest, status: str
     if interaction.task_id:
         task = db.get(Task, interaction.task_id)
         if task is not None:
-            _restore_task(db, task, "reject" if rejected else "approve")
+            _restore_task(
+                db, task, "reject" if rejected else "approve",
+                strict=(interaction.kind != "muse_native_approval"),
+            )
     _restore_run(db, interaction, "reject" if rejected else "approve")
 
 
@@ -346,6 +438,12 @@ def apply_local_resolution(
     interaction.resolved_by = resolved_by
     interaction.resolved_at = utcnow()
     _apply_agent_state(db, interaction, status)
+    if interaction.task_id:
+        task_service.record_event(db, interaction.task_id, "approval_resolved", resolved_by or "system", {
+            "interaction_id": interaction.id, "status": status,
+            "decision_choice": interaction.decision_choice,
+            "run_id": interaction.run_id, "thread_id": interaction.thread_id,
+        })
     db.commit()
     db.refresh(interaction)
     return interaction
@@ -395,13 +493,155 @@ def respond_interaction(
     return apply_local_resolution(db, interaction, new_status, payload.note, user.username)
 
 
-def expire_stale(db: Session) -> int:
-    """Mark all pending cards whose TTL elapsed as expired."""
+def _fail_bound_runs(db: Session, interaction: InteractionRequest, *, include_running: bool) -> None:
+    """Fail runs that belong to an expired approval (CAS, never raises)."""
+    statuses = ("running", "queued", "waiting_approval") if include_running else ("waiting_approval",)
+    run_ids: list[int] = []
+    if interaction.run_id is not None:
+        run_ids.append(interaction.run_id)
+    if interaction.task_id is not None:
+        run_ids.extend(db.scalars(select(AgentRun.id).where(
+            AgentRun.task_id == interaction.task_id,
+            AgentRun.agent_id == interaction.agent_id,
+            AgentRun.status.in_(statuses),
+        )).all())
+    for run_id in dict.fromkeys(run_ids):
+        run_service.transition(
+            db, run_id, "failed", expected=statuses,
+            reason="approval_expired", actor="interaction", error_detail="approval_expired",
+        )
+
+
+def _settle_task_on_timeout(db: Session, interaction: InteractionRequest) -> None:
+    """Map an expired approval to Task failed/approval_expired (real enum, no blocked)."""
+    if interaction.task_id is None:
+        return
+    task = db.get(Task, interaction.task_id)
+    if task is None or task.status not in task_service.ACTIVE_TASK_STATUSES:
+        return
     result = db.execute(
-        update(InteractionRequest)
-        .where(InteractionRequest.status == "pending", InteractionRequest.expires_at < utcnow())
-        .values(status="expired", resolved_at=utcnow())
+        update(Task)
+        .where(Task.id == task.id, Task.status.in_(task_service.ACTIVE_TASK_STATUSES))
+        .values(
+            status="failed", error_detail="approval_expired", current_step="审批超时",
+            lease_token=None, lease_expires_at=None, updated_at=utcnow(),
+        )
     )
     if result.rowcount:
-        db.commit()
-    return int(result.rowcount or 0)
+        task_service.record_event(db, task.id, "status_changed", "system", {
+            "from": list(task_service.ACTIVE_TASK_STATUSES), "to": "failed",
+            "reason": "approval_expired", "interaction_id": interaction.id,
+            "run_id": interaction.run_id, "thread_id": interaction.thread_id,
+        })
+
+
+def _release_agent_after_expiry(db: Session, interaction: InteractionRequest) -> None:
+    """Release only the agent that still owns this card's task/run context."""
+    agent = db.get(Agent, interaction.agent_id)
+    if agent is None:
+        return
+    still_active = db.scalar(select(AgentRun.id).where(
+        AgentRun.agent_id == agent.id, AgentRun.status.in_(run_service.ACTIVE_STATUSES)
+    ).limit(1))
+    still_pending = db.scalar(select(InteractionRequest.id).where(
+        InteractionRequest.agent_id == agent.id, InteractionRequest.status == "pending"
+    ).limit(1))
+    owns_context = (
+        (interaction.task_id is not None and agent.current_task_id == interaction.task_id)
+        or (interaction.task_id is None and agent.current_run_id in (None, interaction.run_id))
+    )
+    if still_active is None and still_pending is None and owns_context:
+        if agent.status in ("waiting_human", "working", "thinking"):
+            agent.status = "idle"
+        if interaction.task_id is not None and agent.current_task_id == interaction.task_id:
+            agent.current_task_id = None
+        agent.current_step = "审批超时"
+        agent.progress = 0
+
+
+def _expire_interaction(
+    db: Session, interaction: InteractionRequest, *,
+    resolved_by: str = "system", note: str = "approval_expired",
+) -> bool:
+    """CAS-expire one pending card and settle task/run/agent atomically."""
+    result = db.execute(
+        update(InteractionRequest)
+        .where(InteractionRequest.id == interaction.id, InteractionRequest.status == "pending")
+        .values(status="expired", resolved_at=utcnow(),
+                resolved_by=resolved_by, decision_note=note)
+    )
+    if not result.rowcount:
+        db.rollback()
+        return False
+    _settle_task_on_timeout(db, interaction)
+    _fail_bound_runs(db, interaction, include_running=interaction.task_id is not None)
+    _release_agent_after_expiry(db, interaction)
+    db.commit()
+    return True
+
+
+def expire_stale_cards(db: Session, now=None) -> list[InteractionRequest]:
+    """Expire pending cards past TTL and settle their task/run/agent."""
+    now = now or utcnow()
+    cards = list(db.scalars(
+        select(InteractionRequest).where(
+            InteractionRequest.status == "pending",
+            InteractionRequest.expires_at < now,
+        ).order_by(InteractionRequest.id.asc())
+    ).all())
+    expired: list[InteractionRequest] = []
+    for card in cards:
+        if _expire_interaction(db, card):
+            db.refresh(card)
+            expired.append(card)
+    return expired
+
+
+def expire_stale(db: Session) -> int:
+    """Backward-compatible count API for existing callers/tests."""
+    return len(expire_stale_cards(db))
+
+
+def _expire_stale_ids_in_thread() -> list[int]:
+    with SessionLocal() as db:
+        return [card.id for card in expire_stale_cards(db)]
+
+
+async def expire_interactions_once() -> int:
+    """Expire TTL-elapsed cards in a worker thread and broadcast terminal events."""
+    from app.realtime.hub import manager
+    from app.services import bridge_service
+
+    ids = await asyncio.to_thread(_expire_stale_ids_in_thread)
+    for interaction_id in ids:
+        with SessionLocal() as db:
+            interaction = db.get(InteractionRequest, interaction_id)
+            if interaction is None:
+                continue
+            task = db.get(Task, interaction.task_id) if interaction.task_id else None
+            agent = db.get(Agent, interaction.agent_id)
+            await manager.broadcast(interaction.channel_id, "interaction.resolved", {
+                "interaction_id": interaction.id, "status": interaction.status,
+                "action": "expire", "agent_id": interaction.agent_id,
+                "task_id": interaction.task_id, "run_id": interaction.run_id,
+                "thread_id": interaction.thread_id,
+                "decision_note": interaction.decision_note, "reason": "approval_expired",
+            })
+            if task is not None:
+                await manager.broadcast(interaction.channel_id, "task.updated",
+                                        task_service.task_to_dict(task))
+            if agent is not None:
+                await bridge_service.broadcast_agent_status(db, agent)
+    return len(ids)
+
+
+async def expire_interactions_loop(interval_seconds: float = 15.0) -> None:
+    """Background expiry sweep; runs unconditionally like the lease reaper."""
+    while True:
+        try:
+            await expire_interactions_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            logger.exception("interaction expiry sweep failed")
+        await asyncio.sleep(interval_seconds)

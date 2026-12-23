@@ -268,8 +268,15 @@ async def _finish_success(db, run: AgentRun, agent: Agent, task, lease_token: st
             run.channel_id, "message.updated", context_service.message_to_dict(message)
         )
     else:
+        trigger = db.get(Message, run.trigger_message_id)
+        thread_id = (
+            trigger.thread_id
+            if trigger is not None and trigger.channel_id == run.channel_id
+            else None
+        )
         message, result = bridge_service.post_message(
-            db, agent, run.channel_id, AgentMessageIn(content=text, task_id=task.id),
+            db, agent, run.channel_id,
+            AgentMessageIn(content=text, task_id=task.id, thread_id=thread_id),
             meta=meta, run_id=run.id,
         )
         await bridge_service.broadcast_message_result(db, message, result)
@@ -319,7 +326,7 @@ def _failure_notice(db, run: AgentRun, agent: Agent, detail: str = "") -> Messag
     db.flush()
     return notice
 
-async def _fail_run(db, run_id: int, agent_id: int, detail: str, auth_failed: bool = False) -> None:
+async def _fail_run(db, run_id: int, agent_id: int, detail: str, auth_failed: bool = False, *, current_step: str | None = None) -> None:
     """CAS-mark an active run failed without overwriting manually cancelled runs."""
     run = db.get(AgentRun, run_id)
     agent = db.get(Agent, agent_id)
@@ -345,7 +352,7 @@ async def _fail_run(db, run_id: int, agent_id: int, detail: str, auth_failed: bo
     if owns or auth_failed:
         agent.status = "auth_expired" if auth_failed else "idle"
         agent.current_task_id = None
-        agent.current_step = "Muse Cookie 已失效" if auth_failed else "执行失败"
+        agent.current_step = "Muse Cookie 已失效" if auth_failed else (current_step or "执行失败")[:200]
     db.commit()
     db.refresh(run)
     await manager.broadcast(run.channel_id, "agent.run", task_service.run_to_dict(run))
@@ -488,8 +495,14 @@ async def process_run(run_id: int, agent_id: int) -> None:
             await _land_cancelled(db, run, agent)
         except muse_direct_client.MuseAuthError as error:
             db.rollback()
-            logger.warning("muse_direct auth expired for @%s: %s", agent.handle, error)
+            logger.warning("muse_direct auth expired for @%s: %s", agent.handle, type(error).__name__)
             await _fail_run(db, run_id, agent_id, "muse_auth_expired", auth_failed=True)
+        except muse_direct_client.MuseDirectError as error:
+            db.rollback()
+            logger.warning("muse_direct transient error for @%s (%s)", agent.handle, type(error).__name__)
+            safe_text = error_text.safe_user_error(str(error), limit=240)
+            await _fail_run(db, run_id, agent_id, safe_text, auth_failed=False,
+                            current_step=f"{safe_text[:120]}（登录态保留）")
         except Exception as error:  # noqa: BLE001
             db.rollback()
             logger.exception("muse_direct run %s failed: %s", run_id, error)

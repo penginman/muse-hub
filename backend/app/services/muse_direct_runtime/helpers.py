@@ -17,18 +17,14 @@ from app.models import Agent, AgentRun, AgentRunStep, Channel, ChannelMember, Ta
 from app.realtime.hub import manager
 from app.services import cloud_login_cdp, discussion_service, muse_direct_client, run_service, session_binding_service
 from app.services.error_text import is_transient_error
-from app.services.muse_direct_runtime.state import PROGRESS_STEP_LIMIT, REFRESH_COOLDOWN_SECONDS, _refresh_cooldown, logger
+from app.services.muse_direct_runtime.state import PROGRESS_STEP_LIMIT, logger
 
 
 async def _try_auto_refresh(agent_id: int) -> bool:
-    """Rate-limited headless cookie renewal when a saved cloud profile exists."""
-    now = asyncio.get_running_loop().time()
-    if now - _refresh_cooldown.get(agent_id, 0.0) < REFRESH_COOLDOWN_SECONDS:
-        return False
-    if not cloud_login_cdp.has_profile(agent_id):
-        return False
-    _refresh_cooldown[agent_id] = now
-    return await cloud_login_cdp.headless_refresh(agent_id)
+    """Delegate to persisted backoff-aware renewal on the main event loop."""
+    from app.services.muse_direct_runtime.refresh import attempt_cookie_refresh
+
+    return await attempt_cookie_refresh(agent_id, source="transition", force=False)
 
 def _direct_agents(db) -> list[Agent]:
     """Return authenticated direct agents whose queue must be examined.

@@ -331,8 +331,16 @@ async def _finish_success(db, run: AgentRun, agent: Agent, task: Task, lease_tok
             run.channel_id, "message.updated", context_service.message_to_dict(message)
         )
     else:
+        trigger = db.get(Message, run.trigger_message_id)
+        thread_id = (
+            trigger.thread_id
+            if trigger is not None and trigger.channel_id == run.channel_id
+            else None
+        )
         message, result = bridge_service.post_message(
-            db, agent, run.channel_id, AgentMessageIn(content=reply, task_id=task.id), run_id=run.id
+            db, agent, run.channel_id,
+            AgentMessageIn(content=reply, task_id=task.id, thread_id=thread_id),
+            run_id=run.id,
         )
         await bridge_service.broadcast_message_result(db, message, result)
         if run.trigger_type == "discuss":

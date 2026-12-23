@@ -6,7 +6,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
-from app.models import Agent, AgentRun, AgentRunStep, Channel, ChannelMember, InteractionRequest, Message, Task
+from app.models import Agent, AgentRun, AgentRunStep, Channel, ChannelMember, InteractionRequest, Message, Task, Thread
 from app.models.base import utcnow
 from app.realtime.hub import manager
 from app.schemas.bridge import AgentMessageIn, HandshakeIn, HeartbeatIn, TaskCompleteIn, TaskProgressIn
@@ -494,6 +494,30 @@ def _resolve_active_run(
     return None
 
 
+def _resolve_reply_links(
+    db: Session, channel: Channel, payload: AgentMessageIn,
+    latest_run: AgentRun | None, trigger: Message | None,
+) -> tuple[int | None, int | None]:
+    """Resolve (thread_id, task_id) for a reply; reject threads outside this channel."""
+    thread_id = payload.thread_id
+    if thread_id is None and trigger is not None and trigger.channel_id == channel.id:
+        thread_id = trigger.thread_id
+    if thread_id is None and payload.task_id is not None:
+        bound_task = db.get(Task, payload.task_id)
+        if bound_task is not None and bound_task.channel_id == channel.id:
+            thread_id = bound_task.thread_id
+    if thread_id is not None:
+        thread = db.get(Thread, thread_id)
+        if thread is None or thread.channel_id != channel.id:
+            raise ConflictError("话题串不在本频道")
+    task_id = payload.task_id
+    if task_id is None and latest_run is not None and latest_run.task_id is not None:
+        bound_task = db.get(Task, latest_run.task_id)
+        if bound_task is not None and bound_task.channel_id == channel.id:
+            task_id = bound_task.id
+    return thread_id, task_id
+
+
 def post_message(
     db: Session, agent: Agent, channel_id: int, payload: AgentMessageIn,
     meta: dict | None = None, run_id: int | None = None,
@@ -512,6 +536,9 @@ def post_message(
     latest_run = _resolve_active_run(db, agent.id, channel.id, run_id)
     trigger = db.get(Message, latest_run.trigger_message_id) if latest_run is not None else None
     hop_count = (trigger.hop_count + 1) if trigger is not None else 1
+    # Replies inherit the thread of the message that triggered the run, so
+    # thread-scoped consumers (Hermes) can pick them up.
+    thread_id, task_id = _resolve_reply_links(db, channel, payload, latest_run, trigger)
     content = payload.content
     leading_emojis, body = agent_memory_service.split_leading_emoji(content)
     if leading_emojis and trigger is not None and trigger.channel_id == channel.id:
@@ -525,10 +552,10 @@ def post_message(
             db.rollback()
             leading_emojis = []
     message = Message(
-        channel_id=channel.id, thread_id=payload.thread_id, sender_type="agent", sender_id=agent.id,
+        channel_id=channel.id, thread_id=thread_id, sender_type="agent", sender_id=agent.id,
         sender_name=agent.handle, msg_type="chat", content=content,
         mentions_json=json.dumps(router_service.parse_mentions(content), ensure_ascii=False),
-        task_id=payload.task_id, hop_count=hop_count,
+        task_id=task_id, hop_count=hop_count,
         meta_json=json.dumps(meta or {}, ensure_ascii=False),
     )
     db.add(message)

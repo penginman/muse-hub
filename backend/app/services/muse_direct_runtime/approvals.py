@@ -7,12 +7,16 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from app.core.db import SessionLocal, release_connection
-from app.models import Agent, AgentRun, Channel, InteractionRequest, Message
+from app.models import Agent, AgentRun, AgentSessionBinding, Channel, InteractionRequest, Message, Task, Thread
 from app.models.base import utcnow
 from app.realtime.hub import manager
-from app.services import bridge_service, context_service, muse_direct_client, notification_service
+from app.services import bridge_service, context_service, muse_direct_client, notification_service, run_service, task_service
 from app.services.muse_direct_runtime.credential_cards import sync_agent_credential_cards
 from app.services.muse_direct_runtime.helpers import _agent_channel, _try_auto_refresh
+from app.services.muse_direct_runtime.refresh import (
+    _note_transient_auth_error,
+    attempt_cookie_refresh,
+)
 from app.services.muse_direct_runtime.state import logger
 
 
@@ -57,13 +61,135 @@ def _approval_description(row: dict) -> str:
             parts.append("\n".join(rows)[:4000])
     return "\n".join(part for part in parts if part) or "Meta Muse 请求一次敏感操作授权。"
 
-def _new_native_card(db, agent: Agent, row: dict, channel: Channel, **values) -> InteractionRequest:
+def _context_from_run(db, agent: Agent, run: AgentRun | None) -> dict:
+    """Return correlation context for one active run (or None)."""
+    if run is None or run.agent_id != agent.id or run.status not in run_service.ACTIVE_STATUSES:
+        return None
+    trigger = db.get(Message, run.trigger_message_id)
+    thread_id = (
+        trigger.thread_id
+        if trigger is not None and trigger.channel_id == run.channel_id
+        else None
+    )
+    return {"task_id": run.task_id, "run_id": run.id,
+            "thread_id": thread_id, "channel_id": run.channel_id}
+
+
+def _context_from_binding(db, agent: Agent, binding: AgentSessionBinding) -> dict:
+    """Resolve one AgentSessionBinding into a run/task/thread context."""
+    context = {"task_id": None, "run_id": None, "thread_id": None,
+               "channel_id": binding.channel_id}
+    if binding.scope_type == "task":
+        task = db.get(Task, binding.scope_id)
+        if task is None or task.channel_id != binding.channel_id:
+            return context
+        run = db.scalar(select(AgentRun).where(
+            AgentRun.task_id == task.id, AgentRun.agent_id == agent.id,
+            AgentRun.status.in_(run_service.ACTIVE_STATUSES),
+        ).order_by(AgentRun.id.desc()).limit(1))
+        context.update(_context_from_run(db, agent, run) or {})
+        context["task_id"] = task.id
+        context["thread_id"] = context.get("thread_id") or task.thread_id
+    elif binding.scope_type == "thread":
+        run = db.scalar(
+            select(AgentRun).join(Message, Message.id == AgentRun.trigger_message_id).where(
+                AgentRun.agent_id == agent.id, AgentRun.channel_id == binding.channel_id,
+                AgentRun.status.in_(run_service.ACTIVE_STATUSES),
+                Message.thread_id == binding.scope_id,
+            ).order_by(AgentRun.id.desc()).limit(1)
+        )
+        context.update(_context_from_run(db, agent, run) or {})
+        context["thread_id"] = binding.scope_id
+    elif binding.scope_type == "channel":
+        run = db.scalar(select(AgentRun).where(
+            AgentRun.agent_id == agent.id, AgentRun.channel_id == binding.channel_id,
+            AgentRun.status.in_(run_service.ACTIVE_STATUSES),
+        ).order_by(AgentRun.id.desc()).limit(1))
+        context.update(_context_from_run(db, agent, run) or {})
+    return context
+
+
+def _disambiguate_binding_context(db, agent: Agent, matches: list) -> dict:
+    """Several scopes share one session id: only trust a binding matching current_run_id."""
+    run = db.get(AgentRun, agent.current_run_id) if agent.current_run_id else None
+    if run is None:
+        return None
+    trigger = db.get(Message, run.trigger_message_id)
+    run_thread = trigger.thread_id if trigger is not None else None
+    if not any(
+        (b.scope_type == "task" and b.scope_id == run.task_id)
+        or (b.scope_type == "thread" and b.scope_id == run_thread)
+        or (b.scope_type == "channel" and b.scope_id == run.channel_id)
+        for b in matches
+    ):
+        return None
+    return _context_from_run(db, agent, run)
+
+
+def _validate_approval_context(db, context: dict) -> dict:
+    """Drop task/thread fields that do not belong to the resolved channel."""
+    task_id = context.get("task_id")
+    thread_id = context.get("thread_id")
+    channel_id = context.get("channel_id")
+    if task_id is not None:
+        task = db.get(Task, task_id)
+        if task is None or (channel_id is not None and task.channel_id != channel_id):
+            task_id = None
+        else:
+            channel_id = task.channel_id
+            thread_id = thread_id or task.thread_id
+    if thread_id is not None and channel_id is not None:
+        thread = db.get(Thread, thread_id)
+        if thread is None or thread.channel_id != channel_id:
+            thread_id = None
+    return {"task_id": task_id, "run_id": context.get("run_id"),
+            "thread_id": thread_id, "channel_id": channel_id}
+
+
+def _resolve_native_approval_context(db, agent: Agent, row: dict) -> dict:
+    """Bind one Sentinel approval to (task_id, run_id, thread_id, channel_id) safely.
+
+    Only explicit signals are trusted: a unique AgentSessionBinding match for
+    the row's Sentinel session_id, or (for the agent's own main session / a
+    row without session_id) the agent's current_run_id.  An unknown session
+    never falls back to current_run_id, so concurrent threads cannot cross-bind.
+    """
+    session_id = str(row.get("session_id") or "").strip()
+    matches = []
+    if session_id:
+        matches = list(db.scalars(select(AgentSessionBinding).where(
+            AgentSessionBinding.agent_id == agent.id,
+            AgentSessionBinding.meta_session_id == session_id,
+        )).all())
+    current = db.get(AgentRun, agent.current_run_id) if agent.current_run_id else None
+    context = None
+    if len(matches) == 1:
+        context = _context_from_binding(db, agent, matches[0])
+    elif len(matches) > 1:
+        context = _disambiguate_binding_context(db, agent, matches)
+    elif not session_id or session_id == str(agent.muse_session_id or "").strip():
+        # No binding and either no session id or the agent's own main session.
+        context = _context_from_run(db, agent, current)
+    return _validate_approval_context(db, context or {})
+
+
+def _new_native_card(
+    db, agent: Agent, row: dict, channel: Channel, *,
+    task_id: int | None = None, run_id: int | None = None,
+    thread_id: int | None = None, **values,
+) -> InteractionRequest:
     """Persist one native approval card and its visible message."""
     status = values.get("status", "pending")
     title = str(row.get("title") or row.get("action") or "Meta Muse 审批")[:200]
     icon = "🛡️ YOLO 自动放行" if status == "approved" else "🔐 Meta Sentinel 审批"
+    # The card message only carries a thread that exists in the card channel;
+    # the interaction row keeps the full correlation for API filters/audits.
+    thread = db.get(Thread, thread_id) if thread_id is not None else None
+    card_thread_id = thread_id if thread is not None and thread.channel_id == channel.id else None
     message = Message(
         channel_id=channel.id,
+        thread_id=card_thread_id,
+        task_id=task_id,
         sender_type="agent",
         sender_id=agent.id,
         sender_name=agent.handle,
@@ -77,6 +203,9 @@ def _new_native_card(db, agent: Agent, row: dict, channel: Channel, **values) ->
     interaction = InteractionRequest(
         channel_id=channel.id,
         message_id=message.id,
+        task_id=task_id,
+        run_id=run_id,
+        thread_id=thread_id,
         agent_id=agent.id,
         kind="muse_native_approval",
         external_approval_id=str(row.get("id") or ""),
@@ -91,6 +220,13 @@ def _new_native_card(db, agent: Agent, row: dict, channel: Channel, **values) ->
         expires_at=_approval_expiry(row),
     )
     db.add(interaction)
+    db.flush()
+    if task_id is not None and status == "pending":
+        task_service.record_event(db, task_id, "approval_requested", "muse", {
+            "interaction_id": interaction.id,
+            "external_approval_id": interaction.external_approval_id,
+            "run_id": run_id, "thread_id": thread_id,
+        })
     if status == "pending":
         agent.status = "waiting_human"
         agent.current_step = f"等待 Meta 原生审批：{title}"
@@ -133,15 +269,55 @@ def _decide_yolo(db, agent: Agent, external_id: str, choice: str, kwargs: dict) 
     except muse_direct_client.MuseAuthError:
         _mark_auth_expired(db, agent, "Muse Cookie 已失效，YOLO 审批失败")
         return "auth_expired"
+    except muse_direct_client.MuseDirectError as error:
+        _note_transient_auth_error(db, agent, error)
+        return "error"
     except Exception as error:  # noqa: BLE001
         logger.warning("yolo decide failed for %s: %s", external_id, error)
         return "error"
     return "ok"
 
 
+def _sync_row_card(db, agent: Agent, row: dict, channel: Channel | None):
+    """Create the native card for one Sentinel row; returns card, None or 'auth_expired'."""
+    context = _resolve_native_approval_context(db, agent, row)
+    card_channel = db.get(Channel, context["channel_id"]) if context["channel_id"] else None
+    card_channel = card_channel or channel
+    if card_channel is None:
+        return None
+    if agent.approval_policy == "yolo":
+        choice = _yolo_choice(row)
+        scope = _yolo_scope(row, choice)
+        kwargs = {"always_scope": scope} if scope else {}
+        outcome = _decide_yolo(db, agent, str(row.get("id") or ""), choice, kwargs)
+        if outcome == "auth_expired":
+            return "auth_expired"
+        if outcome != "ok":
+            return None
+        return _new_native_card(
+            db, agent, row, card_channel, status="approved", decision_choice=choice,
+            decision_note="YOLO 自动放行", resolved_by="yolo",
+            task_id=context["task_id"], run_id=context["run_id"],
+            thread_id=context["thread_id"],
+        )
+    card = _new_native_card(
+        db, agent, row, card_channel,
+        task_id=context["task_id"], run_id=context["run_id"],
+        thread_id=context["thread_id"],
+    )
+    notification_service.notify_webhook(
+        "approval", f"新的审批请求：@{agent.handle}", _approval_description(row)
+    )
+    return card
+
+
 def sync_agent_approvals(db, agent: Agent) -> list[InteractionRequest]:
     """Synchronize one agent's Sentinel approvals, deduplicating by external id."""
-    if agent.status == "auth_expired" or not agent.muse_cookie_enc:
+    if not agent.muse_cookie_enc:
+        return []
+    if agent.status == "auth_expired":
+        # Skip business sync (Sentinel poll/cards/YOLO); renewal is driven by
+        # sync_approvals_once on the main loop and the dedicated refresh loop.
         return []
     release_connection(db)
     try:
@@ -149,8 +325,11 @@ def sync_agent_approvals(db, agent: Agent) -> list[InteractionRequest]:
     except muse_direct_client.MuseAuthError:
         _mark_auth_expired(db, agent, "Muse Cookie 已失效，请热更新")
         return []
+    except muse_direct_client.MuseDirectError as error:
+        _note_transient_auth_error(db, agent, error)
+        return []
     except Exception as error:  # noqa: BLE001
-        logger.warning("approval sync failed for @%s: %s", agent.handle, error)
+        logger.warning("approval sync failed for @%s: %s", agent.handle, type(error).__name__)
         return []
     channel = _agent_channel(db, agent)
     created = []
@@ -183,7 +362,7 @@ def sync_agent_approvals(db, agent: Agent) -> list[InteractionRequest]:
             agent.current_step = "审批已处理，继续执行" if running is not None else "审批已处理"
     for row in rows:
         external_id = str(row.get("id") or "")
-        if not external_id or channel is None:
+        if not external_id:
             continue
         exists = db.scalar(
             select(InteractionRequest.id).where(
@@ -193,25 +372,11 @@ def sync_agent_approvals(db, agent: Agent) -> list[InteractionRequest]:
         )
         if exists is not None:
             continue
-        if agent.approval_policy == "yolo":
-            choice = _yolo_choice(row)
-            scope = _yolo_scope(row, choice)
-            kwargs = {"always_scope": scope} if scope else {}
-            outcome = _decide_yolo(db, agent, external_id, choice, kwargs)
-            if outcome == "auth_expired":
-                break
-            if outcome != "ok":
-                continue
-            created.append(_new_native_card(
-                db, agent, row, channel, status="approved", decision_choice=choice,
-                decision_note="YOLO 自动放行", resolved_by="yolo",
-            ))
-        else:
-            card = _new_native_card(db, agent, row, channel)
+        card = _sync_row_card(db, agent, row, channel)
+        if card == "auth_expired":
+            break
+        if card is not None:
             created.append(card)
-            notification_service.notify_webhook(
-                "approval", f"新的审批请求：@{agent.handle}", _approval_description(row)
-            )
     db.commit()
     return created
 
@@ -235,9 +400,11 @@ def _sync_agent_in_thread(agent_id: int) -> tuple[bool, list[int], bool, list[in
 async def sync_approvals_once() -> int:
     """Poll every direct agent without blocking the asyncio event loop."""
     with SessionLocal() as db:
-        agent_ids = list(db.scalars(select(Agent.id).where(
+        rows = list(db.execute(select(Agent.id, Agent.status).where(
             Agent.transport == "muse_direct", Agent.muse_cookie_enc.is_not(None)
         )).all())
+    agent_ids = [row[0] for row in rows]
+    expired_ids = {row[0] for row in rows if row[1] == "auth_expired"}
     count = 0
     for idx, agent_id in enumerate(agent_ids):
         if idx > 0:
@@ -245,8 +412,12 @@ async def sync_approvals_once() -> int:
         auth_changed, created_ids, status_changed, resolved_ids = await asyncio.to_thread(
             _sync_agent_in_thread, agent_id
         )
-        if auth_changed and await _try_auto_refresh(agent_id):
-            continue
+        if auth_changed:
+            if await _try_auto_refresh(agent_id):
+                continue
+        elif agent_id in expired_ids:
+            if await attempt_cookie_refresh(agent_id, source="scheduler"):
+                continue
         if not auth_changed and not created_ids and not status_changed and not resolved_ids:
             continue
         with SessionLocal() as db:

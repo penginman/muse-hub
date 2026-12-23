@@ -23,8 +23,9 @@ from app.routes import (
     openai_compat, overview, personal_memory, rules, playbooks, role_presets, scheduled_jobs, settings as settings_routes, soul_proposals, tasks,
     vm_screen, ws,
 )
-from app.services import agent_service, attachment_gc_service, backup_service, cloud_login_service, hosted_runner, muse_direct_runner, scheduler_service, task_service
+from app.services import agent_service, attachment_gc_service, backup_service, cloud_login_service, hosted_runner, interaction_service, muse_direct_runner, scheduler_service, task_service
 from app.services.bootstrap import bootstrap_defaults, recover_orphaned_runs
+from app.services.muse_direct_runtime import refresh as cookie_refresh_runtime
 
 
 @asynccontextmanager
@@ -39,6 +40,7 @@ async def lifespan(_app: FastAPI):
         bootstrap_defaults(db)
         recover_orphaned_runs(db)
     reaper = asyncio.create_task(task_service.lease_reaper_loop())
+    expirer = asyncio.create_task(interaction_service.expire_interactions_loop())
     runners = []
     if settings.enable_quota_refresh:
         runners.append(asyncio.create_task(agent_service.quota_refresh_loop()))
@@ -50,6 +52,8 @@ async def lifespan(_app: FastAPI):
         runners.append(asyncio.create_task(
             muse_direct_runner.muse_direct_runner_loop(settings.muse_direct_runner_interval_seconds)
         ))
+        if settings.muse_cookie_auto_refresh_enabled:
+            runners.append(asyncio.create_task(cookie_refresh_runtime.cookie_refresh_loop()))
     if settings.enable_scheduler:
         runners.append(asyncio.create_task(
             scheduler_service.scheduler_loop(settings.scheduler_interval_seconds)
@@ -64,6 +68,9 @@ async def lifespan(_app: FastAPI):
         reaper.cancel()
         with suppress(asyncio.CancelledError):
             await reaper
+        expirer.cancel()
+        with suppress(asyncio.CancelledError):
+            await expirer
         for runner in runners:
             runner.cancel()
         for runner in runners:

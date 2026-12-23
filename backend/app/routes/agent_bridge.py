@@ -64,7 +64,6 @@ async def inbox(
     db: Session = Depends(get_db),
 ) -> dict:
     """Immediately return queued runs with their layered context."""
-    interaction_service.expire_stale(db)
     data = bridge_service.inbox(db, agent, limit)
     await bridge_service.broadcast_seen_reactions(
         db, data.pop("_seen_message_ids", []))
@@ -79,7 +78,6 @@ async def poll(
     db: Session = Depends(get_db),
 ) -> dict:
     """Long-poll until a run or resolved interaction arrives, or timeout."""
-    interaction_service.expire_stale(db)
     return {"data": await bridge_service.poll(db, agent, timeout, limit)}
 
 
@@ -145,7 +143,6 @@ def get_interaction(
     db: Session = Depends(get_db),
 ) -> dict:
     """Return a card only to the agent that created it."""
-    interaction_service.expire_stale(db)
     interaction = interaction_service.get_for_agent(db, interaction_id, agent)
     return {"data": InteractionOut.model_validate(interaction_service.interaction_to_dict(interaction))}
 

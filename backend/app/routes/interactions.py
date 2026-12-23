@@ -18,13 +18,17 @@ router = APIRouter(prefix="/api/interactions", tags=["interactions"], dependenci
 def list_interactions(
     status: InteractionStatus | None = Query(default=None),
     channel_id: int | None = Query(default=None, gt=0),
+    task_id: int | None = Query(default=None, gt=0),
+    run_id: int | None = Query(default=None, gt=0),
+    thread_id: int | None = Query(default=None, gt=0),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
 ) -> dict:
-    """List pending or historical interaction cards."""
-    interaction_service.expire_stale(db)
-    items, total = interaction_service.list_interactions(db, page, page_size, status, channel_id)
+    """List pending or historical interaction cards (read-only; expiry is a background sweep)."""
+    items, total = interaction_service.list_interactions(
+        db, page, page_size, status, channel_id, task_id, run_id, thread_id,
+    )
     cards = [InteractionOut.model_validate(interaction_service.interaction_to_dict(item)) for item in items]
     return {"data": {"items": cards, "total": total, "page": page, "page_size": page_size}}
 
@@ -44,6 +48,7 @@ async def respond_interaction(
         "interaction.resolved",
         {"interaction_id": interaction.id, "status": interaction.status, "action": payload.action,
          "agent_id": interaction.agent_id, "task_id": interaction.task_id,
+         "run_id": interaction.run_id, "thread_id": interaction.thread_id,
          "decision_note": interaction.decision_note},
     )
     return {"data": data}

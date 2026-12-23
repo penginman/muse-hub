@@ -15,6 +15,8 @@ class InteractionCreate(BaseModel):
 
     channel_id: int = Field(gt=0)
     task_id: int | None = Field(default=None, gt=0)
+    run_id: int | None = Field(default=None, gt=0)
+    thread_id: int | None = Field(default=None, gt=0)
     kind: InteractionKind
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(min_length=1, max_length=5000)
@@ -49,6 +51,8 @@ class InteractionOut(BaseModel):
     channel_id: int
     message_id: int
     task_id: int | None = None
+    run_id: int | None = None
+    thread_id: int | None = None
     agent_id: int
     kind: str
     external_approval_id: str | None = None

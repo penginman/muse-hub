@@ -2,6 +2,7 @@
 
 import contextlib
 import os
+import re
 import threading
 import time
 from typing import Any, Iterator
@@ -11,7 +12,13 @@ from app.core.security import decrypt_secret
 from app.services.error_text import _friendly_error
 from app.services.muse_direct.constants import GW_TTL_SECONDS, NO_PROXY_KEYS, PROXY_KEYS
 from app.services.muse_direct.cookies import normalize_cookies
-from app.services.muse_direct.errors import MuseAuthError, MuseDirectError
+from app.services.muse_direct.errors import (
+    MuseAuthError,
+    MuseChallengeError,
+    MuseDirectError,
+    MuseRateLimitError,
+    MuseTimeoutError,
+)
 from app.services.muse_direct.state import _GW_POOL, _POOL_LOCK, PROXY_LOCK
 
 
@@ -57,16 +64,111 @@ def _proxy_environment(proxy: str) -> Iterator[None]:
                 else:
                     os.environ[key] = value
 
+_CHALLENGE_MARKERS = (
+    "<!doctype html", "<html", "<head", "cloudflare", "just a moment",
+    "cf-ray", "cf-chl", "cf-mitigated", "challenge-platform", "/cdn-cgi/",
+    "turnstile", "verify you are human", "captcha-delivery", "attention required",
+)
+_STATUS_RE = re.compile(r"\b(?:auth/check|hatch/token|api/session)\s*->\s*(\d{3})\b", re.I)
+_HTTP_STATUS_RE = re.compile(r"\bHTTP (\d{3})\b", re.I)
+
+
+def _chain_items(error: BaseException):
+    seen: set[int] = set()
+    cur: BaseException | None = error
+    while cur is not None and id(cur) not in seen and len(seen) < 8:
+        seen.add(id(cur))
+        yield cur
+        cur = cur.__cause__ or cur.__context__
+
+
+def classify_muse_error(error: BaseException) -> str:
+    """Classify transport failures into auth/rate_limited/upstream_error/challenge.
+
+    Only explicit 401 or explicit Muse login-refusal templates map to "auth".
+    429/5xx go to transient buckets; bare 403 and HTML challenge pages never
+    mark auth_expired.
+    """
+    if isinstance(error, MuseAuthError):
+        return "auth"
+    if isinstance(error, MuseRateLimitError):
+        return "rate_limited"
+    if isinstance(error, MuseChallengeError):
+        return "challenge"
+    if isinstance(error, MuseTimeoutError):
+        return "upstream_error"
+    if isinstance(error, MuseDirectError):
+        return "upstream_error"
+
+    items = list(_chain_items(error))
+    msg = str(error or "")
+    low = msg.lower()
+    status: int | None = None
+    has_gw_err = False
+    for item in items:
+        if type(item).__name__ == "GatewayError":
+            has_gw_err = True
+            st = getattr(item, "status", None)
+            if isinstance(st, int):
+                status = st
+                break
+        st = getattr(item, "status", None)
+        if isinstance(st, int) and st != 200:
+            status = st
+            break
+    if status is None:
+        m = _STATUS_RE.search(msg) or _HTTP_STATUS_RE.search(msg)
+        if m:
+            status = int(m.group(1))
+
+    # Explicit login-refusal templates (win over 403 / fallback rules)
+    if (
+        "your muse.ai login was refused" in low
+        or "auth/check returned no " in low
+        or "hatch/token returned no " in low
+        or "could not parse cookies file" in low
+        or ("no cookies at " in low)
+        or ("cookies file " in low and " is empty" in low)
+    ):
+        return "auth"
+
+    is_challenge_text = any(marker in low for marker in _CHALLENGE_MARKERS)
+
+    if status is not None:
+        if status == 401:
+            return "auth"
+        if status == 429:
+            return "rate_limited"
+        if 500 <= status < 600 or (status == -1 and has_gw_err):
+            return "upstream_error"
+        if status == 403:
+            return "challenge"
+        return "challenge" if is_challenge_text else "upstream_error"
+
+    if "api/session returned non-json" in low:
+        return "challenge" if is_challenge_text else "upstream_error"
+    if is_challenge_text:
+        return "challenge"
+    if any(type(item).__name__ == "AuthError" for item in items):
+        return "auth"
+    return "upstream_error"
+
+
 def _is_auth_error(error: Exception) -> bool:
-    """Recognize muse-cli auth failures across versions."""
-    return error.__class__.__name__ == "AuthError" or getattr(error, "status", None) in (401, 403)
+    """Recognize only genuine credential-expiry failures across muse-cli versions."""
+    return classify_muse_error(error) == "auth"
 
 def _translate(error: Exception) -> None:
     """Convert muse-cli exceptions into the small bridge error surface."""
     if isinstance(error, MuseDirectError):
         raise error
-    if _is_auth_error(error):
+    kind = classify_muse_error(error)
+    if kind == "auth":
         raise MuseAuthError("Muse 登录已失效，请更新 Cookie") from error
+    if kind == "rate_limited":
+        raise MuseRateLimitError("Meta 服务限流（HTTP 429），请稍后重试") from error
+    if kind == "challenge":
+        raise MuseChallengeError("Meta 网关返回验证挑战或拒绝页面，登录态保留、稍后重试") from error
     raise MuseDirectError(f"Meta Muse 通信失败：{_friendly_error(error)}") from error
 
 def _open_gateway(cookies: str, proxy: str) -> Any:
@@ -164,6 +266,7 @@ def _session(agent, slot: str = "approval", use_pool: bool = True) -> Iterator[A
 
 __all__ = [
     "_proxy_environment",
+    "classify_muse_error",
     "_is_auth_error",
     "_is_connection_closed",
     "_translate",

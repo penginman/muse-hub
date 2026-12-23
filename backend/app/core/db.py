@@ -448,6 +448,31 @@ def _migration_v11_tables(connection) -> None:
     _backfill_session_bindings(connection)
 
 
+def _migrate_p0_context_columns(connection) -> None:
+    """Add P0 correlation/backoff columns: interaction run/thread + cookie refresh state.
+
+    Pure additive ALTER TABLE ADD COLUMN plus indexes, so it is safe and
+    idempotent on both fresh and upgraded databases.
+    """
+    _ensure_column(connection, "agents", "cookie_refresh_json", "TEXT NOT NULL DEFAULT '{}'")
+    _ensure_column(
+        connection, "interaction_requests", "run_id",
+        "INTEGER REFERENCES agent_runs(id) ON DELETE SET NULL",
+    )
+    _ensure_column(connection, "interaction_requests", "thread_id", "INTEGER")
+    for statement in (
+        "CREATE INDEX IF NOT EXISTS ix_interaction_requests_task_id "
+        "ON interaction_requests (task_id)",
+        "CREATE INDEX IF NOT EXISTS ix_interaction_requests_task_id_status "
+        "ON interaction_requests (task_id, status)",
+        "CREATE INDEX IF NOT EXISTS ix_interaction_requests_run_id "
+        "ON interaction_requests (run_id)",
+        "CREATE INDEX IF NOT EXISTS ix_interaction_requests_thread_id "
+        "ON interaction_requests (thread_id)",
+    ):
+        connection.execute(text(statement))
+
+
 # Ordered, append-only schema migrations. Every step must stay
 # idempotent: a legacy database with no schema_version rows runs them
 # all once to establish the baseline, and a step that fails midway is
@@ -461,6 +486,7 @@ MIGRATIONS: tuple[tuple[int, str, object], ...] = (
     (3, "one-supervisor-per-channel", _migrate_one_supervisor_per_channel),
     (4, "messages-msg-type-check", _migrate_messages_msg_type_check),
     (5, "unified-state-machine", _migrate_state_machine),
+    (6, "p0-interaction-context-and-cookie-refresh", _migrate_p0_context_columns),
 )
 LATEST_SCHEMA_VERSION = MIGRATIONS[-1][0]
 

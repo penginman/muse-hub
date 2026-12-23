@@ -61,7 +61,6 @@ def _tool_list_channels(db: Session, agent: Agent, args: dict) -> list[dict]:
 
 async def _tool_get_inbox(db: Session, agent: Agent, args: dict) -> dict:
     """MCP get_inbox tool; seen reactions broadcast like bridge poll."""
-    interaction_service.expire_stale(db)
     data = bridge_service.inbox(db, agent, int(args.get("limit", 10)))
     await bridge_service.broadcast_seen_reactions(
         db, data.pop("_seen_message_ids", []))
@@ -118,7 +117,6 @@ async def _tool_request_interaction(db: Session, agent: Agent, args: dict) -> di
 
 def _tool_get_interaction(db: Session, agent: Agent, args: dict) -> dict:
     """MCP get_interaction tool."""
-    interaction_service.expire_stale(db)
     interaction = interaction_service.get_for_agent(db, int(args["interaction_id"]), agent)
     return interaction_service.interaction_to_dict(interaction)
 

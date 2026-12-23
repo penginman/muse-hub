@@ -7,6 +7,12 @@ class MuseDirectError(RuntimeError):
 class MuseAuthError(MuseDirectError):
     """The stored Muse cookie is missing, expired or rejected."""
 
+class MuseRateLimitError(MuseDirectError):
+    """Meta 返回 429 限流：保留 Cookie/登录状态，稍后重试。"""
+
+class MuseChallengeError(MuseDirectError):
+    """Meta/Cloudflare 返回验证挑战或非预期 HTML：保留 Cookie/登录状态。"""
+
 class MuseTimeoutError(MuseDirectError):
     """No reply arrived within the idle/absolute wait budget.
 
@@ -28,6 +34,8 @@ class MuseMailMissingError(MuseDirectError):
 __all__ = [
     "MuseDirectError",
     "MuseAuthError",
+    "MuseRateLimitError",
+    "MuseChallengeError",
     "MuseCancelledError",
     "MuseTimeoutError",
     "MuseMailDisabledError",

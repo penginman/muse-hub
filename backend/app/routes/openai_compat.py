@@ -141,7 +141,13 @@ def _pool_candidates(db: Session) -> list[Agent]:
 def _mark_pool_failure(db: Session, agent: Agent, exc: AppError) -> None:
     """Persist auth failures and cool down transient pool members."""
     detail = str(getattr(exc, "detail", ""))
-    if getattr(exc, "status_code", None) == 503 and ("Cookie" in detail or "登录" in detail):
+    auth_marker = (
+        "muse_auth_expired" in detail
+        or "登录已失效" in detail
+        or "登录凭据已失效" in detail
+    )
+    transient = any(word in detail for word in ("限流", "挑战", "保留登录态", "暂不可用"))
+    if getattr(exc, "status_code", None) == 503 and auth_marker and not transient:
         stored = db.get(Agent, agent.id)
         if stored is not None:
             stored.status = "auth_expired"

@@ -13,7 +13,14 @@ from typing import Any, Callable
 from app.services.muse_direct.cancellation import _active_cancel_event, _begin_cancel_event, _clear_cancel_event
 from app.services.muse_direct.constants import _HATCH_MARKER_RE, PROGRESS_THROTTLE_SECONDS, SILENT_NOTICE_INTERVAL_SECONDS, SILENT_PROGRESS_SECONDS, SILENT_STALL_SECONDS
 from app.core.config import settings
-from app.services.muse_direct.errors import MuseAuthError, MuseCancelledError, MuseDirectError, MuseTimeoutError
+from app.services.muse_direct.errors import (
+    MuseAuthError,
+    MuseCancelledError,
+    MuseChallengeError,
+    MuseDirectError,
+    MuseRateLimitError,
+    MuseTimeoutError,
+)
 from app.services.muse_direct.transport import _session
 
 _MEDIA_FOLLOWUP_RE = re.compile(
@@ -665,7 +672,7 @@ def send_message_rich(agent, text: str, session_id: str | None = None, timeout: 
             return _send_rich_once(agent, params, scope, timeout, use_pool=True,
                                    **once_kwargs)
         except MuseDirectError as err:
-            if isinstance(err, (MuseAuthError, MuseCancelledError, MuseTimeoutError)):
+            if isinstance(err, (MuseAuthError, MuseCancelledError, MuseTimeoutError, MuseRateLimitError, MuseChallengeError)):
                 raise
             return _send_rich_once(agent, params, scope, timeout, use_pool=False,
                                    **once_kwargs)

@@ -13,6 +13,7 @@ from app.services import agent_avatar_service, agent_memory_service, bridge_serv
 from app.services.muse_direct_runtime.approvals import _mark_auth_expired
 from app.services.muse_direct_runtime.attachments import _save_vm_attachments
 from app.services.muse_direct_runtime.helpers import _agent_channel, _try_auto_refresh
+from app.services.muse_direct_runtime.refresh import _note_transient_auth_error
 from app.services.muse_direct_runtime.state import _seen_task_runs, _session_seen_seq, logger
 
 
@@ -74,6 +75,7 @@ def _route_synced_message(db, channel: Channel, message: Message, agent=None) ->
 def _build_proactive_message(
     agent: Agent, channel: Channel, rich: dict, *, proactive_badge: bool = True,
     db=None, hop_count: int = 1,
+    thread_id: int | None = None, task_id: int | None = None,
 ) -> Message | None:
     """Persist one proactive push or async follow-up with its rich metadata."""
     text = str(rich.get("text") or "").strip()
@@ -90,9 +92,10 @@ def _build_proactive_message(
     if rich.get("card"):
         meta["card"] = rich["card"]
     message = Message(
-        channel_id=channel.id, sender_type="agent", sender_id=agent.id,
+        channel_id=channel.id, thread_id=thread_id, sender_type="agent", sender_id=agent.id,
         sender_name=agent.handle, msg_type="chat", content=text or "（附件媒体）",
         mentions_json=json.dumps(router_service.parse_mentions(text), ensure_ascii=False),
+        task_id=task_id,
         hop_count=hop_count,
         meta_json=json.dumps(meta, ensure_ascii=False),
     )
@@ -243,6 +246,13 @@ def _sync_channel_session_followups(
         AgentRun.status == "running", AgentRun.error_detail == "background_timeout",
     ).limit(1))
     release_connection(db)
+    trigger = db.get(Message, background_run.trigger_message_id) if background_run is not None else None
+    late_thread_id = (
+        trigger.thread_id
+        if trigger is not None and trigger.channel_id == channel.id
+        else None
+    )
+    late_task_id = background_run.task_id if background_run is not None else None
     events = muse_direct_client.list_chat_events(agent, session_id=session_id, limit=25)
     max_seq = max((int(ev.get("seq") or 0) for ev in events), default=0)
     key = (agent.id, session_id)
@@ -279,7 +289,8 @@ def _sync_channel_session_followups(
             continue
         hop_count = background_run.hop_count + 1 if background_run is not None else 1
         message = _build_proactive_message(
-            agent, channel, rich, proactive_badge=False, db=db, hop_count=hop_count
+            agent, channel, rich, proactive_badge=False, db=db, hop_count=hop_count,
+            thread_id=late_thread_id, task_id=late_task_id,
         )
         if message is None:
             continue
@@ -331,6 +342,9 @@ def _sync_side_chat_followups(db, agent: Agent, our_node_id: str) -> list[int]:
             created.extend(_sync_channel_session_followups(db, agent, channel, sid, our_node_id))
         except muse_direct_client.MuseAuthError:
             raise
+        except muse_direct_client.MuseDirectError as error:
+            _note_transient_auth_error(db, agent, error)
+            continue
         except Exception as error:  # noqa: BLE001 - one flaky side-chat must not break peers
             logger.warning("side-chat follow-up poll failed for @%s ch=%s: %s", agent.handle, channel.id, error)
     return created
@@ -340,6 +354,10 @@ def _proactive_agent(agent_id: int) -> tuple[bool, list[int]]:
     with SessionLocal() as db:
         agent = db.get(Agent, agent_id)
         if agent is None:
+            return False, []
+        if agent.status == "auth_expired":
+            # Do not poll side-chat/main history upstream for already-expired
+            # cookies every 8s; recovery is handled by the renewal paths.
             return False, []
         was_auth_expired = agent.status == "auth_expired"
         was_busy = agent.status in ("working", "thinking")
@@ -372,6 +390,9 @@ def _sync_main_proactive(db, agent: Agent, channel: Channel, our_node_id: str) -
         )
     except muse_direct_client.MuseAuthError:
         _mark_auth_expired(db, agent, "Muse Cookie 已失效，主动推送失败")
+        return []
+    except muse_direct_client.MuseDirectError as error:
+        _note_transient_auth_error(db, agent, error)
         return []
     except Exception as error:  # noqa: BLE001
         logger.warning("proactive history failed for @%s: %s", agent.handle, error)

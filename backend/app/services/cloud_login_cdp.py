@@ -21,6 +21,10 @@ from app.services import bridge_service, muse_direct_client, notification_servic
 
 logger = logging.getLogger("muse.cloud_login")
 
+# Global headless Chromium mutex: at most ONE headless browser in this process.
+# All entry points (auto loop, manual route, health-check gather) share this lock.
+_HEADLESS_REFRESH_LOCK = asyncio.Lock()
+
 
 def profile_dir(agent_id: int) -> Path:
     """Return the isolated Chromium profile directory for one Muse agent."""
@@ -299,7 +303,7 @@ async def save_captured_cookies(agent_id: int, cookie_header: str, step_label: s
     return True
 
 
-async def headless_refresh(agent_id: int, timeout: float = 25.0) -> bool:
+async def _headless_refresh_impl(agent_id: int, timeout: float = 25.0) -> bool:
     """Silently refresh a muse_direct account's cookies using its saved Chromium profile."""
     binary = find_chromium_binary()
     if not binary or not has_profile(agent_id):
@@ -338,3 +342,50 @@ async def headless_refresh(agent_id: int, timeout: float = 25.0) -> bool:
             auth_task.cancel()
         proc.terminate()
         await asyncio.to_thread(proc.wait, 5)
+
+
+async def _guarded_impl(agent_id: int, timeout: float) -> tuple[bool, str]:
+    # 拿到锁后复检 profile（排队期间可能被重置）与交互会话
+    if not has_profile(agent_id):
+        return False, "no_profile"
+    from app.services import cloud_login_service
+
+    session_status = cloud_login_service.get_status(agent_id)
+    if session_status.get("active") or session_status.get("status") in ("starting", "waiting_login"):
+        return False, "interactive_session_active"
+    ok = await _headless_refresh_impl(agent_id, timeout=timeout)
+    return (True, "ok") if ok else (False, "failed")
+
+
+async def try_headless_refresh(
+    agent_id: int, timeout: float = 25.0, *, wait_lock: bool = False
+) -> tuple[bool, str]:
+    """Run headless_refresh under the global Chromium mutex.
+
+    Non-blocking callers get (False, "busy") immediately when lock is held so
+    background triggers never queue a pile of Chromium launches.
+    """
+    if _HEADLESS_REFRESH_LOCK.locked() and not wait_lock:
+        return False, "busy"
+
+    if not find_chromium_binary():
+        return False, "no_binary"
+    if not has_profile(agent_id):
+        return False, "no_profile"
+
+    from app.services import cloud_login_service
+
+    session_status = cloud_login_service.get_status(agent_id)
+    if session_status.get("active") or session_status.get("status") in ("starting", "waiting_login"):
+        return False, "interactive_session_active"
+
+    async with _HEADLESS_REFRESH_LOCK:
+        return await _guarded_impl(agent_id, timeout)
+
+
+async def headless_refresh(
+    agent_id: int, timeout: float = 25.0, *, wait_lock: bool = False
+) -> bool:
+    """Silently refresh cookies (kept signature-compatible; serialized globally)."""
+    ok, _reason = await try_headless_refresh(agent_id, timeout=timeout, wait_lock=wait_lock)
+    return ok
