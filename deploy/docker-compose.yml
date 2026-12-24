@@ -4,6 +4,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+      pull: true
       args:
         # System/dependency layers live in the separately published base
         # image; a local --build only redoes the code layers on top of it.

@@ -30,16 +30,16 @@
 | **黑盒云浏览器** | 内置低延迟 **Live VM** 分屏画面（noVNC 加密隧道）。遇到验证码/登录墙一键 **接管 / 交还**，支持远程剪贴板粘贴。 |
 | **每条消息都在烧 Token** | 零上下文直发：规则存在原生 VM 文件（`SOUL.md` / `AGENTS.md` / `USER.md` / `MEMORY.md`），频道上下文由共享工作区与增量消息按需下发。 |
 | **聊天里泄露密钥** | **阅后即焚凭证卡**，密码、验证码、Token 只在内存中传递——不写入 SQLite 和日志。 |
-| **多服务部署太重** | 单个 Docker 容器、单个 SQLite 数据库、单个端口（`8910`），多架构（`amd64` / `arm64`）。 |
+| **多服务部署太重** | 单个 Docker 容器、单个 SQLite 数据库、单个端口（`8910`），amd64（arm64 需手动触发）。 |
 
 ---
 
 ## 30 秒快速启动
 
-### 方式一：拉取预构建多架构镜像（推荐，免编译）
+### 方式一：拉取预构建镜像（amd64，arm64 需手动触发）
 
 ```bash
-git clone https://github.com/Mengv0320/muse-hub.git && cd muse-hub
+git clone https://github.com/penginman/muse-hub.git && cd muse-hub
 cp deploy/.env.example deploy/.env   # 务必修改 JWT_SECRET 与 ADMIN_PASSWORD
 docker compose -f deploy/docker-compose.yml pull
 docker compose -f deploy/docker-compose.yml up -d
@@ -48,7 +48,7 @@ docker compose -f deploy/docker-compose.yml up -d
 ### 方式二：源码构建启动
 
 ```bash
-git clone https://github.com/Mengv0320/muse-hub.git && cd muse-hub/deploy
+git clone https://github.com/penginman/muse-hub.git && cd muse-hub/deploy
 cp .env.example .env                 # 务必修改 JWT_SECRET 与 ADMIN_PASSWORD
 docker compose up -d --build
 ```

@@ -20,7 +20,14 @@ LOCAL = Path(__file__).resolve().parent.parent
 ARCHIVE = Path("./.deploy_v17.tar.gz")
 
 INCLUDE = ["backend/app", "frontend/src"]
-EXTRA_FILES = ["VERSION", "frontend/package.json", "frontend/package-lock.json"]
+EXTRA_FILES = [
+    "VERSION",
+    "frontend/package.json",
+    "frontend/package-lock.json",
+    "deploy/Dockerfile",
+    "deploy/Dockerfile.base",
+    "deploy/docker-compose.yml",
+]
 
 
 def build_archive() -> int:
@@ -69,7 +76,7 @@ def main() -> int:
     print(out(client, f"cd {REMOTE} && cat VERSION && ls frontend/src/composables/useClientPager.ts backend/app/services/muse_direct/native_extras.py"))
 
     print("--- build ---")
-    print(out(client, f"cd {REMOTE}/deploy && docker compose build 2>&1 | tail -8", timeout=1500))
+    print(out(client, f"cd {REMOTE}/deploy && docker compose build --pull 2>&1 | tail -8", timeout=1500))
     print("--- up ---")
     print(out(client, f"cd {REMOTE}/deploy && docker compose up -d 2>&1 | tail -6", timeout=300))
     print("--- health ---")

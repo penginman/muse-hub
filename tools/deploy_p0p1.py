@@ -56,7 +56,7 @@ def main() -> int:
     sftp.close()
     print(_out(client, f"cat {REMOTE}/VERSION"))
     print("--- build ---")
-    print(_out(client, f"cd {REMOTE}/deploy && docker compose build 2>&1 | tail -6", timeout=900))
+    print(_out(client, f"cd {REMOTE}/deploy && docker compose build --pull 2>&1 | tail -6", timeout=900))
     print("--- up ---")
     print(_out(client, f"cd {REMOTE}/deploy && docker compose up -d 2>&1 | tail -6", timeout=300))
     print("--- health ---")

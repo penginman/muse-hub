@@ -5,9 +5,9 @@
 #
 # BASE_IMAGE defaults to the published amd64 base (`latest`); CI pins the
 # content-hash tag matching this checkout's base inputs, and arm64 builds
-# pass the `-arm64` variant. If you changed backend/requirements.txt or
-# deploy/Dockerfile.base locally, rebuild the base first:
-#   docker build -f deploy/Dockerfile.base -t ghcr.io/penginman/muse-hub-base:latest .
+# pass the `-arm64` variant. Local `compose build` sets `pull: true` so the
+# published base:latest is refreshed automatically; CI rebuilds base on demand
+# whenever the content hash is not yet published.
 ARG BASE_IMAGE=ghcr.io/penginman/muse-hub-base:latest
 
 # Stage 1: Build Vue 3 + Vite frontend automatically (zero pre-build required)

@@ -2,19 +2,32 @@ name: Build and Publish Docker Image (amd64)
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
+    paths:
+      - deploy/Dockerfile
+      - deploy/Dockerfile.base
+      - deploy/base_tag.sh
+      - backend/requirements.txt
+      - backend/app/**
+      - frontend/**
+      - .github/workflows/docker-publish-amd64.yml
   workflow_dispatch:
     inputs:
       image_tag:
-        description: "Image tag to publish"
+        description: "Image tag to publish (explicit; never defaults to latest)"
         required: true
-        default: "latest"
         type: string
 
 permissions:
   contents: read
   packages: write
+
+concurrency:
+  group: publish-amd64
+  cancel-in-progress: false
 
 jobs:
   docker:
@@ -35,20 +48,30 @@ jobs:
 
       # Pin the base image by content hash so unchanged system/dependency
       # layers keep their digest and pulls only fetch the code layers.
-      # Build+push the base first if this hash was never published (e.g. a
-      # tag cut before the base workflow ran on main).
+      # Build+push the base first if this hash was never published.
+      # Only main may attach base:latest; other refs push the hash tag only.
       - name: Ensure base image
         id: base
         shell: bash
         run: |
+          set -euo pipefail
           tag="$(sh deploy/base_tag.sh)"
           image="ghcr.io/${{ github.repository }}-base"
-          echo "ref=${image}:${tag}" >> "$GITHUB_OUTPUT"
-          if docker buildx imagetools inspect "${image}:${tag}" >/dev/null 2>&1; then
+          ref="${image}:${tag}"
+          echo "ref=${ref}" >> "$GITHUB_OUTPUT"
+          if docker buildx imagetools inspect "${ref}" >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
+          {
+            echo "tags<<EOF"
+            echo "${ref}"
+            if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+              echo "${image}:latest"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build and push base image
         if: steps.base.outputs.exists != 'true'
@@ -58,25 +81,37 @@ jobs:
           file: deploy/Dockerfile.base
           platforms: linux/amd64
           push: true
-          tags: |
-            ${{ steps.base.outputs.ref }}
-            ghcr.io/${{ github.repository }}-base:latest
+          tags: ${{ steps.base.outputs.tags }}
+          cache-from: type=gha,scope=base-amd64
+          cache-to: type=gha,mode=max,scope=base-amd64
 
       - name: Determine image tags
         id: tags
         shell: bash
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
-            version="${GITHUB_REF_NAME#v}"
-            {
-              echo "tags<<EOF"
-              echo "ghcr.io/${{ github.repository }}:${version}"
-              echo "ghcr.io/${{ github.repository }}:latest"
-              echo "EOF"
-            } >> "$GITHUB_OUTPUT"
-          else
-            echo "tags=ghcr.io/${{ github.repository }}:${{ inputs.image_tag }}" >> "$GITHUB_OUTPUT"
-          fi
+          set -euo pipefail
+          image="ghcr.io/${{ github.repository }}"
+          {
+            echo "tags<<EOF"
+            if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
+              echo "${image}:latest"
+              echo "${image}:${GITHUB_SHA::7}"
+            elif [ "${{ github.event_name }}" = "push" ]; then
+              version="${GITHUB_REF_NAME#v}"
+              echo "${image}:${version}"
+              if [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                echo "${image}:latest"
+              fi
+            else
+              input_tag="${{ inputs.image_tag }}"
+              if [ -z "$input_tag" ]; then
+                echo "image_tag must not be empty for workflow_dispatch" >&2
+                exit 1
+              fi
+              echo "${image}:${input_tag}"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build and push
         uses: docker/build-push-action@v6

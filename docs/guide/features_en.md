@@ -121,7 +121,7 @@ The repository contains 119 Vue components and 38 backend route modules. Beyond 
 
 ## Quick Deploy (Docker Compose)
 
-The repository includes a two-stage `Dockerfile` (Stage 1 runs `node:20-slim` to build the frontend; Stage 2 adds only the application code layers on top of the separately published base image `ghcr.io/penginman/muse-hub-base`). System packages and Python dependencies live in the base image (`deploy/Dockerfile.base`, tagged by content hash and republished only when dependencies change), so routine upgrades pull just the small code layers. No host Node.js or Python is needed; it works on Linux VPS, NAS, macOS, and Windows Docker Desktop. After changing `backend/requirements.txt` locally, rebuild the base first: `docker build -f deploy/Dockerfile.base -t ghcr.io/penginman/muse-hub-base:latest .` (from the repository root), or point `MUSE_HUB_BASE_IMAGE` at another base.
+The repository includes a two-stage `Dockerfile` (Stage 1 runs `node:20-slim` to build the frontend; Stage 2 adds only the application code layers on top of the separately published base image `ghcr.io/penginman/muse-hub-base`). System packages and Python dependencies live in the base image (`deploy/Dockerfile.base`, tagged by content hash and republished only when dependencies change), so routine upgrades pull just the small code layers. No host Node.js or Python is needed; it works on Linux VPS, NAS, macOS, and Windows Docker Desktop. Local source builds set `pull: true` (deploy scripts also run `docker compose build --pull`), so the latest base manifest is pulled automatically; or point `MUSE_HUB_BASE_IMAGE` at another base.
 
 ```bash
 # 1. Clone

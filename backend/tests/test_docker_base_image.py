@@ -33,8 +33,8 @@ def test_base_image_holds_system_and_dependency_layers():
 def test_app_image_is_code_layers_only():
     dockerfile = _read("deploy/Dockerfile")
     # Default base is the published amd64 image; CI pins the hash tag.
-    assert (
-        "ARG BASE_IMAGE=ghcr.io/penginman/muse-hub-base:latest" in dockerfile
+    assert re.search(
+        r"ARG BASE_IMAGE=ghcr\.io/[^/\s]+/muse-hub-base:latest", dockerfile
     )
     assert "FROM ${BASE_IMAGE}" in dockerfile
     # No system/dependency work may creep back into the app image, or every
@@ -65,15 +65,30 @@ def test_base_tag_is_content_hash_of_base_inputs():
     assert out == expected
 
 
-def test_base_workflow_republishes_only_on_base_input_changes():
-    workflow = _read(".github/workflows/docker-publish-base.yml")
-    assert "deploy/Dockerfile.base" in workflow
-    assert "backend/requirements.txt" in workflow
-    assert "paths:" in workflow
-    assert "platforms: linux/amd64" in workflow
-    assert "deploy/base_tag.sh" in workflow
-    # Existing hash tag is reused, not rebuilt (digest stability).
-    assert "imagetools inspect" in workflow
+def test_amd64_workflow_is_single_publish_entry():
+    # Standalone base workflow was merged into the amd64 publish workflow.
+    assert not (ROOT / ".github/workflows/docker-publish-base.yml").exists()
+    amd64 = _read(".github/workflows/docker-publish-amd64.yml")
+    assert "branches:" in amd64 and "- main" in amd64
+    assert 'tags:\n      - "v*"' in amd64
+    for path in (
+        "deploy/Dockerfile",
+        "deploy/Dockerfile.base",
+        "deploy/base_tag.sh",
+        "backend/requirements.txt",
+        "backend/app/**",
+        "frontend/**",
+        ".github/workflows/docker-publish-amd64.yml",
+    ):
+        assert path in amd64
+    assert "concurrency:" in amd64
+    assert "group: publish-amd64" in amd64
+    assert "cancel-in-progress: false" in amd64
+    # Base fallback build uses gha cache and never defaults manual runs to latest.
+    assert "cache-from: type=gha,scope=base-amd64" in amd64
+    assert "cache-to: type=gha,mode=max,scope=base-amd64" in amd64
+    assert 'default: "latest"' not in amd64
+    assert "refs/heads/main" in amd64
 
 
 def test_app_workflows_pin_base_and_default_amd64():
@@ -82,6 +97,8 @@ def test_app_workflows_pin_base_and_default_amd64():
     assert "BASE_IMAGE=${{ steps.base.outputs.ref }}" in amd64
     assert "deploy/Dockerfile.base" in amd64  # self-heal if base unpublished
     assert "deploy/base_tag.sh" in amd64
+    # Existing hash tag is reused, not rebuilt (digest stability).
+    assert "imagetools inspect" in amd64
 
     arm64 = _read(".github/workflows/docker-publish-arm64.yml")
     assert "platforms: linux/arm64" in arm64
@@ -93,4 +110,7 @@ def test_app_workflows_pin_base_and_default_amd64():
 def test_compose_build_uses_base_image_arg():
     compose = _read("deploy/docker-compose.yml")
     assert "BASE_IMAGE:" in compose
-    assert "ghcr.io/penginman/muse-hub-base:latest" in compose
+    assert re.search(r"BASE_IMAGE: \$\{MUSE_HUB_BASE_IMAGE:-[^}]+/muse-hub-base:latest\}", compose)
+    assert "pull: true" in compose
+    for script in ("tools/deploy_p0p1.py", "tools/deploy_v17.py"):
+        assert "docker compose build --pull" in _read(script)

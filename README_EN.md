@@ -32,16 +32,16 @@
 | **Black-box cloud browsers** | Built-in low-latency **Live VM** split-screen view (noVNC over encrypted tunnel) with one-click **Take Over / Return to Agent** and remote clipboard paste. |
 | **Token bloat on every message** | Zero-context-per-message prompting: rules live in native VM files (`SOUL.md` / `AGENTS.md` / `USER.md` / `MEMORY.md`), and channel context arrives as message increments and a shared workspace. |
 | **Leaking secrets in chat** | **Ephemeral Secret** cards deliver passwords, OTPs, and tokens in memory only — never stored in SQLite or logs. |
-| **Heavy multi-service setup** | Single Docker container, single SQLite database, single port (`8910`), multi-arch (`amd64` / `arm64`). |
+| **Heavy multi-service setup** | Single Docker container, single SQLite database, single port (`8910`), amd64 (arm64 requires manual trigger). |
 
 ---
 
 ## 30-Second Quick Start
 
-### Option 1: Prebuilt Multi-Arch Image (Recommended, No Build)
+### Option 1: Prebuilt Image (amd64; arm64 requires manual trigger)
 
 ```bash
-git clone https://github.com/Mengv0320/muse-hub.git && cd muse-hub
+git clone https://github.com/penginman/muse-hub.git && cd muse-hub
 cp deploy/.env.example deploy/.env   # set JWT_SECRET and ADMIN_PASSWORD
 docker compose -f deploy/docker-compose.yml pull
 docker compose -f deploy/docker-compose.yml up -d
@@ -50,7 +50,7 @@ docker compose -f deploy/docker-compose.yml up -d
 ### Option 2: Build From Source
 
 ```bash
-git clone https://github.com/Mengv0320/muse-hub.git && cd muse-hub/deploy
+git clone https://github.com/penginman/muse-hub.git && cd muse-hub/deploy
 cp .env.example .env                 # set JWT_SECRET and ADMIN_PASSWORD
 docker compose up -d --build
 ```
