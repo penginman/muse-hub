@@ -6,6 +6,7 @@ import fcntl
 import json
 import logging
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -34,15 +35,21 @@ _SINGLETON_NAMES = ("SingletonLock", "SingletonSocket", "SingletonCookie")
 
 
 def parse_singleton_lock_target(target: str) -> tuple[str | None, int | None]:
-    """Parse a Chromium SingletonLock symlink target ('hostname-pid' or 'pid')."""
-    raw = (target or "").strip()
+    """Parse a Chromium SingletonLock target ('hostname-pid', './hostname-pid', '/abs/...' or 'pid')."""
+    raw = os.path.basename((target or "").strip().rstrip("/"))
     if not raw:
         return None, None
-    if raw.isdigit():
-        return None, int(raw)
+    if re.fullmatch(r"[0-9]+", raw):
+        try:
+            return None, int(raw)
+        except ValueError:
+            return None, None
     host, sep, pid_part = raw.rpartition("-")
-    if sep and host and pid_part.isdigit():
-        return host, int(pid_part)
+    if sep and host and re.fullmatch(r"[0-9]+", pid_part):
+        try:
+            return host, int(pid_part)
+        except ValueError:
+            return None, None
     return None, None
 
 
@@ -69,11 +76,13 @@ def singleton_lock_state(pdir: Path) -> str:
         return "absent"
     try:
         target = os.readlink(lock_path) if lock_path.is_symlink() else lock_path.read_text(encoding="utf-8")
-    except OSError:
-        return "stale"
+    except (OSError, UnicodeDecodeError):
+        # Unreadable lock content: fail closed and treat as busy rather than deleting.
+        return "active"
     host, pid = parse_singleton_lock_target(target)
     if pid is None or pid <= 0:
-        return "stale"
+        # Unparseable/non-ASCII-digit target: fail closed (busy/active), never delete the lock.
+        return "active"
     # A lock left by a previous container generation has a different hostname:
     # even if that numeric PID now exists here, it is NOT our Chromium.
     if host and host != socket.gethostname():

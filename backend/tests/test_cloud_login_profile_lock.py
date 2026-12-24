@@ -169,6 +169,50 @@ def test_singleton_lock_parse_and_state(tmp_path):
     assert cloud_login_cdp.singleton_lock_state(tmp_path) == "absent"
 
 
+@pytest.mark.parametrize("prefix", ["./", "../", "/abs/path/", "nested/dir/"])
+def test_symlink_target_with_path_prefix_live_pid_not_deleted(tmp_path, prefix):
+    host = socket.gethostname()
+    pid = os.getpid()
+    assert cloud_login_cdp.parse_singleton_lock_target(f"{prefix}{host}-{pid}") == (host, pid)
+    lock = _make_singleton(tmp_path, f"{prefix}{host}-{pid}")
+    assert cloud_login_cdp.singleton_lock_state(tmp_path) == "active"
+    assert cloud_login_cdp.clear_stale_singleton_locks(tmp_path) is False
+    assert os.path.lexists(lock)
+
+
+@pytest.mark.parametrize("target_kind", ["superscript_host", "superscript_plain", "fullwidth_host", "garbage", "host_letters", "zero_pid"])
+def test_unparseable_unicode_or_garbage_lock_target_never_raises_or_deletes(
+    cookie_agent, tmp_path, target_kind
+):
+    host = socket.gethostname()
+    targets = {
+        "superscript_host": f"{host}-²",
+        "superscript_plain": "²",
+        "fullwidth_host": f"{host}-１２３",
+        "garbage": "not-a-pid-garbage",
+        "host_letters": f"{host}-abc",
+        "zero_pid": f"{host}-0",
+    }
+    parsed_pid = cloud_login_cdp.parse_singleton_lock_target(targets[target_kind])[1]
+    assert parsed_pid is None or parsed_pid <= 0
+    # 独立 tmp_path 下构造锁文件验证 state / clear_stale
+    lock_dir = tmp_path / target_kind
+    lock_dir.mkdir()
+    lock = _make_singleton(lock_dir, targets[target_kind])
+    assert cloud_login_cdp.singleton_lock_state(lock_dir) == "active"
+    assert cloud_login_cdp.clear_stale_singleton_locks(lock_dir) is False
+    assert os.path.lexists(lock)
+
+    # 经续期入口走完整调用链：不抛 ValueError 中断本轮循环，返回 busy 且保留锁
+    pdir = cloud_login_cdp.profile_dir(cookie_agent)
+    pdir.mkdir(parents=True, exist_ok=True)
+    agent_lock = _make_singleton(pdir, targets[target_kind])
+    ok, reason = asyncio.run(cloud_login_cdp.try_headless_refresh(cookie_agent, timeout=2))
+    assert (ok, reason) == (False, "busy")
+    assert os.path.lexists(agent_lock)
+    assert _FakeProc.instances == []
+
+
 # ---------------------------------------------------------------------------
 # 2. Active local process lock: busy, never force-delete, no fail_count/backoff
 # ---------------------------------------------------------------------------
@@ -245,7 +289,7 @@ def test_cross_process_flock_blocks_headless_until_released(cookie_agent, monkey
             child.wait(timeout=5)
 
 
-def test_concurrent_tasks_with_flock_max_one_chromium(cookie_agent, monkeypatch):
+def test_concurrent_tasks_process_local_lock_precheck_max_one_chromium(cookie_agent, monkeypatch):
     async def fake_fetch(port):
         await asyncio.sleep(0.05)
         return "hatch_sess=fresh-fake"
@@ -257,7 +301,7 @@ def test_concurrent_tasks_with_flock_max_one_chromium(cookie_agent, monkeypatch)
     monkeypatch.setattr(cloud_login_cdp, "save_captured_cookies", fake_save)
 
     async def main():
-        # 分别针对不同 agent profile 并发发起：进程内全局锁 + profile flock 双保险
+        # 分别针对不同 agent profile 并发发起：由进程内全局 asyncio.Lock 预检拦下（跨进程 flock 见上条子进程用例）
         aid2 = cookie_agent + 100000
         p2 = cloud_login_cdp.profile_dir(aid2)
         p2.mkdir(parents=True, exist_ok=True)
