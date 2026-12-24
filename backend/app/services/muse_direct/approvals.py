@@ -3,6 +3,7 @@
 import time
 from typing import Any
 
+from app.core.config import settings
 from app.services.muse_direct.transport import _session
 
 
@@ -73,10 +74,14 @@ def normalize_approvals(raw: dict, now_ms: int) -> list[dict]:
             parsed.append(row)
     return parsed
 
-def list_pending_approvals(agent) -> list[dict]:
+def list_pending_approvals(agent, timeout: float | None = None) -> list[dict]:
     """Read Meta Sentinel approvals for exactly one account."""
+    request_timeout = (
+        float(timeout) if timeout is not None
+        else float(settings.muse_approval_request_timeout_seconds)
+    )
     with _session(agent) as gateway:
-        raw = gateway.call_json("egress.approvals", body={}, timeout=15)
+        raw = gateway.call_json("egress.approvals", body={}, timeout=request_timeout)
         return normalize_approvals(raw, int(time.time() * 1000))
 
 def decide_approval(

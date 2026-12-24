@@ -15,6 +15,18 @@ from app.services.muse_direct_runtime.state import logger
 DEFAULT_BACKOFF_SCHEDULE = (120.0, 300.0, 900.0, 1800.0)
 _STARTUP_DELAY_SECONDS = 5.0
 
+_TRANSIENT_STEP_LABELS = {
+    "rate_limited": "Meta 限流（429），保留登录态稍后重试",
+    "challenge": "Meta 网关验证挑战，保留登录态稍后重试",
+    "upstream_error": "Meta 上游暂不可用，保留登录态稍后重试",
+}
+_FALLBACK_TRANSIENT_STEP_LABEL = "Meta 暂态异常，保留登录态稍后重试"
+TRANSIENT_STEP_LABELS = frozenset({
+    *_TRANSIENT_STEP_LABELS.values(),
+    _FALLBACK_TRANSIENT_STEP_LABEL,
+})
+IDLE_SYNC_STEP_LABEL = "云端同步登录态"
+
 
 def _backoff_schedule() -> tuple[float, ...]:
     raw = str(getattr(settings, "muse_cookie_refresh_backoff_seconds", "") or "").strip()
@@ -178,17 +190,28 @@ async def cookie_refresh_loop() -> None:
         await asyncio.sleep(float(settings.muse_cookie_refresh_scan_interval_seconds))
 
 
+def _clear_stale_transient_step(agent: Agent) -> bool:
+    """Restore the normal idle label only when a transient notice still lingers."""
+    if agent.status != "idle":
+        return False
+    if (agent.current_step or "") not in TRANSIENT_STEP_LABELS:
+        return False
+    agent.current_step = IDLE_SYNC_STEP_LABEL
+    return True
+
+
 def _note_transient_auth_error(db, agent: Agent, error: BaseException, *, kind: str | None = None) -> None:
-    """Record transient upstream/rate-limit/challenge signal without touching login status."""
+    """Record transient upstream/rate-limit/challenge signal without touching login status.
+
+    Idle agents keep their current step: background polls fail routinely and
+    must not dirty a healthy account's UI status.  Only auth_expired accounts
+    surface the transient notice while renewal is pending.
+    """
     from app.services.muse_direct.transport import classify_muse_error
 
     resolved_kind = kind or classify_muse_error(error)
-    label = {
-        "rate_limited": "Meta 限流（429），保留登录态稍后重试",
-        "challenge": "Meta 网关验证挑战，保留登录态稍后重试",
-        "upstream_error": "Meta 上游暂不可用，保留登录态稍后重试",
-    }.get(resolved_kind, "Meta 暂态异常，保留登录态稍后重试")
-    if agent.status in ("idle", "auth_expired"):
+    if agent.status == "auth_expired":
+        label = _TRANSIENT_STEP_LABELS.get(resolved_kind, _FALLBACK_TRANSIENT_STEP_LABEL)
         agent.current_step = label[:200]
     try:
         db.commit()

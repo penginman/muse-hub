@@ -14,6 +14,7 @@ from app.services import bridge_service, context_service, muse_direct_client, no
 from app.services.muse_direct_runtime.credential_cards import sync_agent_credential_cards
 from app.services.muse_direct_runtime.helpers import _agent_channel, _try_auto_refresh
 from app.services.muse_direct_runtime.refresh import (
+    _clear_stale_transient_step,
     _note_transient_auth_error,
     attempt_cookie_refresh,
 )
@@ -331,6 +332,8 @@ def sync_agent_approvals(db, agent: Agent) -> list[InteractionRequest]:
     except Exception as error:  # noqa: BLE001
         logger.warning("approval sync failed for @%s: %s", agent.handle, type(error).__name__)
         return []
+    if _clear_stale_transient_step(agent):
+        logger.info("muse_direct cleared stale transient step agent_id=%s", agent.id)
     channel = _agent_channel(db, agent)
     created = []
     # Reconcile cards resolved outside Hub (e.g. approved in the Muse app):
@@ -388,13 +391,15 @@ def _sync_agent_in_thread(agent_id: int) -> tuple[bool, list[int], bool, list[in
             return False, [], False, []
         was_auth_expired = agent.status == "auth_expired"
         status_before = agent.status
+        step_before = agent.current_step
         created = sync_agent_approvals(db, agent)
         credential_cards, resolved_cards = sync_agent_credential_cards(db, agent)
         created.extend(credential_cards)
         auth_changed = agent.status == "auth_expired" and not was_auth_expired
         return (
             auth_changed, [item.id for item in created],
-            agent.status != status_before, [item.id for item in resolved_cards],
+            agent.status != status_before or agent.current_step != step_before,
+            [item.id for item in resolved_cards],
         )
 
 async def sync_approvals_once() -> int:

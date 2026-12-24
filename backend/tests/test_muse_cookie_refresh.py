@@ -231,8 +231,7 @@ def test_approvals_429_keeps_status(client, direct_factory, monkeypatch):
         assert approvals_mod.sync_agent_approvals(db, agent) == []
     stored = _get_agent(aid)
     assert stored.status == "idle"
-    assert "限流" in (stored.current_step or "")
-    assert "保留登录态" in (stored.current_step or "")
+    assert stored.current_step == "空闲"
     assert not any(w and w[0] == "auth_expired" for w in webhooks)
 
 
@@ -269,7 +268,7 @@ def test_proactive_challenge_keeps_idle_status(client, direct_factory, monkeypat
     assert proactive_mod._proactive_agent(aid) == (False, [])
     stored = _get_agent(aid)
     assert stored.status == "idle"
-    assert "挑战" in (stored.current_step or "")
+    assert stored.current_step == "空闲"
 
 
 def test_proactive_skips_already_auth_expired(client, direct_factory, monkeypatch):

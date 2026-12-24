@@ -120,6 +120,7 @@ class Settings(BaseSettings):
     scheduler_interval_seconds: float = Field(default=2.0, ge=0.2, le=300)
     muse_direct_runner_interval_seconds: float = Field(default=0.5, ge=0.2, le=300)
     muse_direct_approval_interval_seconds: float = Field(default=8.0, ge=0.5, le=300)
+    muse_approval_request_timeout_seconds: float = Field(default=30.0, ge=5.0, le=120.0)
     muse_cookie_auto_refresh_enabled: bool = True
     muse_cookie_refresh_backoff_seconds: str = "120,300,900,1800"
     muse_cookie_refresh_scan_interval_seconds: float = Field(default=30.0, ge=5.0, le=600.0)

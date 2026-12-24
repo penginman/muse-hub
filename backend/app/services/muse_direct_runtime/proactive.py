@@ -13,7 +13,10 @@ from app.services import agent_avatar_service, agent_memory_service, bridge_serv
 from app.services.muse_direct_runtime.approvals import _mark_auth_expired
 from app.services.muse_direct_runtime.attachments import _save_vm_attachments
 from app.services.muse_direct_runtime.helpers import _agent_channel, _try_auto_refresh
-from app.services.muse_direct_runtime.refresh import _note_transient_auth_error
+from app.services.muse_direct_runtime.refresh import (
+    _clear_stale_transient_step,
+    _note_transient_auth_error,
+)
 from app.services.muse_direct_runtime.state import _seen_task_runs, _session_seen_seq, logger
 
 
@@ -397,6 +400,8 @@ def _sync_main_proactive(db, agent: Agent, channel: Channel, our_node_id: str) -
     except Exception as error:  # noqa: BLE001
         logger.warning("proactive history failed for @%s: %s", agent.handle, error)
         return []
+    if _clear_stale_transient_step(agent):
+        logger.info("muse_direct cleared stale transient step agent_id=%s", agent.id)
     max_seq = max((int(event.get("seq") or 0) for event in events), default=0)
     if agent.last_seen_seq == 0:
         agent.last_seen_seq = max_seq
@@ -426,9 +431,11 @@ def _sync_main_proactive(db, agent: Agent, channel: Channel, our_node_id: str) -
 async def sync_proactive_pushes_once() -> int:
     """Poll direct agents for Meta-initiated pushes without replaying history."""
     with SessionLocal() as db:
-        agent_ids = list(db.scalars(select(Agent.id).where(
+        rows = list(db.execute(select(Agent.id, Agent.current_step).where(
             Agent.transport == "muse_direct", Agent.muse_cookie_enc.is_not(None)
         )).all())
+    agent_ids = [row[0] for row in rows]
+    before_steps = {row[0]: row[1] for row in rows}
     count = 0
     for idx, agent_id in enumerate(agent_ids):
         if idx > 0:
@@ -440,7 +447,8 @@ async def sync_proactive_pushes_once() -> int:
             agent = db.get(Agent, agent_id)
             if agent is None:
                 continue
-            if auth_changed or message_ids:
+            step_changed = agent.current_step != before_steps.get(agent_id)
+            if auth_changed or message_ids or step_changed:
                 await bridge_service.broadcast_agent_status(db, agent)
             for message_id in message_ids:
                 message = db.get(Message, message_id)
