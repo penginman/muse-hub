@@ -1,8 +1,11 @@
 """CDP cookie extraction, validation and headless refresh for cloud Muse login."""
 
 import asyncio
+import contextlib
+import fcntl
 import json
 import logging
+import os
 import shutil
 import socket
 import subprocess
@@ -24,6 +27,101 @@ logger = logging.getLogger("muse.cloud_login")
 # Global headless Chromium mutex: at most ONE headless browser in this process.
 # All entry points (auto loop, manual route, health-check gather) share this lock.
 _HEADLESS_REFRESH_LOCK = asyncio.Lock()
+
+# Per-profile cross-process mutex + Chromium singleton files.
+PROFILE_FLOCK_NAME = ".refresh.lock"
+_SINGLETON_NAMES = ("SingletonLock", "SingletonSocket", "SingletonCookie")
+
+
+def parse_singleton_lock_target(target: str) -> tuple[str | None, int | None]:
+    """Parse a Chromium SingletonLock symlink target ('hostname-pid' or 'pid')."""
+    raw = (target or "").strip()
+    if not raw:
+        return None, None
+    if raw.isdigit():
+        return None, int(raw)
+    host, sep, pid_part = raw.rpartition("-")
+    if sep and host and pid_part.isdigit():
+        return host, int(pid_part)
+    return None, None
+
+
+def _pid_alive(pid: int) -> bool:
+    """Return True when a PID currently exists in this PID namespace."""
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return Path(f"/proc/{pid}").exists()
+    return True
+
+
+def singleton_lock_state(pdir: Path) -> str:
+    """Classify <pdir>/SingletonLock as 'absent', 'stale' or 'active'."""
+    lock_path = pdir / "SingletonLock"
+    # SingletonLock is a dangling symlink (hostname-pid), so use lexists, not exists().
+    if not os.path.lexists(lock_path):
+        return "absent"
+    try:
+        target = os.readlink(lock_path) if lock_path.is_symlink() else lock_path.read_text(encoding="utf-8")
+    except OSError:
+        return "stale"
+    host, pid = parse_singleton_lock_target(target)
+    if pid is None or pid <= 0:
+        return "stale"
+    # A lock left by a previous container generation has a different hostname:
+    # even if that numeric PID now exists here, it is NOT our Chromium.
+    if host and host != socket.gethostname():
+        return "stale"
+    return "active" if _pid_alive(pid) else "stale"
+
+
+def clear_stale_singleton_locks(pdir: Path) -> bool:
+    """Remove stale Singleton files only when no live process holds the lock.
+
+    Returns True when the profile is free to launch (lock absent or cleaned),
+    and False when a live process in this container still holds SingletonLock.
+    Never deletes an active SingletonLock.
+    """
+    if singleton_lock_state(pdir) == "active":
+        return False
+    for name in _SINGLETON_NAMES:
+        try:
+            (pdir / name).unlink()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            logger.warning("failed to remove stale %s in %s: %s", name, pdir, type(exc).__name__)
+            if name == "SingletonLock" and os.path.lexists(pdir / name):
+                return False
+    return True
+
+
+def _acquire_profile_flock(pdir: Path) -> int | None:
+    """Acquire non-blocking cross-process exclusive flock on <pdir>/.refresh.lock."""
+    pdir.mkdir(parents=True, exist_ok=True)
+    fd = os.open(pdir / PROFILE_FLOCK_NAME, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def _release_profile_flock(fd: int | None) -> None:
+    """Release flock and close its fd (keep the lock file inode on disk)."""
+    if fd is None:
+        return
+    with contextlib.suppress(OSError):
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    with contextlib.suppress(OSError):
+        os.close(fd)
 
 
 def profile_dir(agent_id: int) -> Path:
@@ -308,6 +406,10 @@ async def _headless_refresh_impl(agent_id: int, timeout: float = 25.0) -> bool:
     binary = find_chromium_binary()
     if not binary or not has_profile(agent_id):
         return False
+    pdir = profile_dir(agent_id)
+    # 启动 Chromium 前清理旧容器/死 PID 残锁；活进程占用则绝不强删硬起。
+    if not clear_stale_singleton_locks(pdir):
+        return False
     with SessionLocal() as db:
         agent = db.get(Agent, agent_id)
         if agent is None or agent.transport != "muse_direct":
@@ -317,7 +419,7 @@ async def _headless_refresh_impl(agent_id: int, timeout: float = 25.0) -> bool:
         )
     cdp_port = pick_free_port(9250, 9290)
     args = [
-        binary, "--headless=new", f"--user-data-dir={profile_dir(agent_id)}",
+        binary, "--headless=new", f"--user-data-dir={pdir}",
         f"--remote-debugging-port={cdp_port}", "--remote-debugging-address=127.0.0.1",
         "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--no-first-run",
     ]
@@ -326,10 +428,10 @@ async def _headless_refresh_impl(agent_id: int, timeout: float = 25.0) -> bool:
     args.append("https://muse.ai/")
     proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     auth_task = None
-    if proxy_auth:
-        auth_task = await start_cdp_proxy_auth(cdp_port, proxy_auth[0], proxy_auth[1])
-        await navigate_cdp_page(cdp_port, "https://muse.ai/")
     try:
+        if proxy_auth:
+            auth_task = await start_cdp_proxy_auth(cdp_port, proxy_auth[0], proxy_auth[1])
+            await navigate_cdp_page(cdp_port, "https://muse.ai/")
         deadline = asyncio.get_running_loop().time() + timeout
         while asyncio.get_running_loop().time() < deadline:
             cookie = await fetch_cdp_muse_cookies(cdp_port)
@@ -340,12 +442,21 @@ async def _headless_refresh_impl(agent_id: int, timeout: float = 25.0) -> bool:
     finally:
         if auth_task and not auth_task.done():
             auth_task.cancel()
-        proc.terminate()
-        await asyncio.to_thread(proc.wait, 5)
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await auth_task
+        with contextlib.suppress(Exception):
+            proc.terminate()
+        try:
+            await asyncio.to_thread(proc.wait, 5)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(Exception):
+                proc.kill()
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(proc.wait, 5)
 
 
 async def _guarded_impl(agent_id: int, timeout: float) -> tuple[bool, str]:
-    # 拿到锁后复检 profile（排队期间可能被重置）与交互会话
+    # 拿到两层锁后复检 profile（排队期间可能被重置）与交互会话
     if not has_profile(agent_id):
         return False, "no_profile"
     from app.services import cloud_login_service
@@ -353,6 +464,9 @@ async def _guarded_impl(agent_id: int, timeout: float) -> tuple[bool, str]:
     session_status = cloud_login_service.get_status(agent_id)
     if session_status.get("active") or session_status.get("status") in ("starting", "waiting_login"):
         return False, "interactive_session_active"
+    if not clear_stale_singleton_locks(profile_dir(agent_id)):
+        # 本容器活进程占用 profile（手动浏览器或未退出的旧 Chromium）：本轮忙，不计失败。
+        return False, "busy"
     ok = await _headless_refresh_impl(agent_id, timeout=timeout)
     return (True, "ok") if ok else (False, "failed")
 
@@ -360,10 +474,11 @@ async def _guarded_impl(agent_id: int, timeout: float) -> tuple[bool, str]:
 async def try_headless_refresh(
     agent_id: int, timeout: float = 25.0, *, wait_lock: bool = False
 ) -> tuple[bool, str]:
-    """Run headless_refresh under the global Chromium mutex.
+    """Run headless_refresh under process-local mutex AND per-profile flock.
 
-    Non-blocking callers get (False, "busy") immediately when lock is held so
-    background triggers never queue a pile of Chromium launches.
+    Non-blocking callers get (False, "busy") immediately when either lock is held
+    (or another process holds the profile's OS flock) so background triggers never
+    queue a pile of Chromium launches or collide after a Hub restart.
     """
     if _HEADLESS_REFRESH_LOCK.locked() and not wait_lock:
         return False, "busy"
@@ -380,7 +495,13 @@ async def try_headless_refresh(
         return False, "interactive_session_active"
 
     async with _HEADLESS_REFRESH_LOCK:
-        return await _guarded_impl(agent_id, timeout)
+        flock_fd = _acquire_profile_flock(profile_dir(agent_id))
+        if flock_fd is None:
+            return False, "busy"
+        try:
+            return await _guarded_impl(agent_id, timeout)
+        finally:
+            _release_profile_flock(flock_fd)
 
 
 async def headless_refresh(

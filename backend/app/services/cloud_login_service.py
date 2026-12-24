@@ -18,6 +18,7 @@ from app.core.security import decrypt_secret
 from app.models import Agent
 from app.services import notification_service
 from app.services.cloud_login_cdp import (
+    clear_stale_singleton_locks,
     fetch_cdp_muse_cookies,
     find_chromium_binary,
     has_profile,
@@ -139,6 +140,9 @@ def _spawn_browser_stack(display_num: int, vnc_port: int, cdp_port: int, agent_i
         raise ConflictError("当前运行环境未启用云端浏览器（需在 Docker 容器内使用）")
     pdir = profile_dir(agent_id)
     pdir.mkdir(parents=True, exist_ok=True)
+    # 手动登录同样先清理旧容器/死 PID 留下的 SingletonLock，避免被残锁挡住。
+    if not clear_stale_singleton_locks(pdir):
+        raise ConflictError("该账号的浏览器 profile 正被运行中的浏览器占用，请先关闭现有窗口后重试")
     env = {**os.environ, "DISPLAY": f":{display_num}"}
     p_xvfb = subprocess.Popen(
         [xvfb, f":{display_num}", "-screen", "0", "1280x820x24", "-ac"],
